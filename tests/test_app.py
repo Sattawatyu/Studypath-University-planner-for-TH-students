@@ -1,11 +1,13 @@
 """Drives the real Streamlit page with AppTest: entry page → create profile → manage → switch back."""
+from pathlib import Path
+
 from streamlit.testing.v1 import AppTest
 
 from planner import db
 
 
 def run():
-    return AppTest.from_file("app_v3.py", default_timeout=60).run()
+    return AppTest.from_file(str(Path(__file__).resolve().parent.parent / "app_v3.py"), default_timeout=60).run()
 
 
 def test_entry_page_shows_create_form_when_empty():

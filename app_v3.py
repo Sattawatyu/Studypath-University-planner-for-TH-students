@@ -1,4 +1,4 @@
-"""Universal Study Planner: plan courses, grades and a weekly timetable for any Thai university.
+"""StudyPath (Universal Study Planner): plan courses, grades and a weekly timetable for any Thai university.
 
 Run:  streamlit run app_v3.py
 AI import: upload the curriculum PDF, type faculty + major, and Gemini lists that major's courses.
@@ -15,7 +15,7 @@ from planner import db, glass
 from planner.ai_import import DEFAULT_MODEL, ImportError_, extract_courses, extract_grades
 from planner.timetable import grid
 
-st.set_page_config(page_title="Universal Study Planner", page_icon="static/icon.png", layout="wide")
+st.set_page_config(page_title="StudyPath · วางแผนการเรียน", page_icon="static/icon.png", layout="wide")
 DARK = st.context.theme.type == "dark"
 st.logo("static/logo_dark.png" if DARK else "static/logo_light.png", size="large", icon_image="static/icon.png")
 db.init()
@@ -126,7 +126,7 @@ if not student:
         top = st.container(horizontal=True, vertical_alignment="center")
         top.image("static/icon.png", width=52)
         with top.container(gap=None, width="stretch"):
-            st.markdown(f"**Study Planner**  \n:gray[{L('วางแผนการเรียนได้ทุกมหาวิทยาลัย', 'Plan your degree, any Thai university')}]")
+            st.markdown(f"**StudyPath**  \n:gray[{L('วางแผนการเรียนได้ทุกมหาวิทยาลัย', 'Plan your degree, any Thai university')}]")
         with top.container(width="content"):
             lang_switch("lang_entry")
         st.space("small")
@@ -223,7 +223,7 @@ if not graded.empty:
     cum = graded.groupby("k")[["pts", "credits"]].sum().sort_index().cumsum()
     trend = (cum["pts"] / cum["credits"]).round(2).tolist()
 
-initials = "".join(w[0] for w in student.split()[:2]).upper()
+initials = initials_of(student)
 accent = "#6366f1" if DARK else "#4f46e5"
 sub = " · ".join(x for x in [prof.get("major"), prof.get("faculty"), prof.get("university")] if x)
 sub = ((sub + " · ") if sub else "") + L(f"เข้าปี {entry_year}", f"entered {entry_year}")
@@ -234,7 +234,7 @@ if prof.get("profile_pic"):
               'style="width:56px;height:56px;border-radius:16px;object-fit:cover">')
 else:
     avatar = (f'<div style="width:56px;height:56px;border-radius:16px;background:{accent};color:#fff;display:grid;'
-              f'place-items:center;font-size:22px;font-weight:600">{escape(initials)}</div>')
+              f'place-items:center;font-size:22px;font-weight:600">{initials}</div>')
 st.html(f'''<div style="display:flex;align-items:center;gap:16px;margin:4px 0 6px">{avatar}
 <div><div style="font-size:28px;font-weight:650;line-height:1.2;color:{ink}">{escape(student)}</div>
 <div style="font-size:14px;color:{muted};margin-top:2px">{escape(sub)}</div></div></div>''')

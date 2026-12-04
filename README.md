@@ -1,14 +1,15 @@
-<img src="static/icon.png" width="72" align="left" style="margin-right:12px">
+<p align="center"><img src="static/logo_light.png" width="320" alt="StudyPath"></p>
 
-# Universal Study Planner
+<p align="center"><b>วางแผนเรียนจบได้ทุกมหาวิทยาลัยในไทย</b><br>
+อัปโหลด PDF หลักสูตร → AI ดึงรายวิชาของสาขาให้ · นำเข้าเกรดจาก Student Checklist · ดู GPAX และตารางเรียนในที่เดียว</p>
 
-**วางแผนการเรียนได้ทุกมหาวิทยาลัยในไทย อัปโหลด PDF หลักสูตร แล้วให้ AI ดึงรายวิชาของสาขาให้อัตโนมัติ**
-Plan your degree at any Thai university. Upload the curriculum PDF and AI pulls your major's courses for you.
-
-[![Open app](https://img.shields.io/badge/เปิดแอป-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://xp2zuvudecog8jxkgmsnwc.streamlit.app/)
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![AI](https://img.shields.io/badge/AI-Gemini%20(ฟรี)-4f46e5)
-![Lang](https://img.shields.io/badge/ภาษา-ไทย%20%7C%20English-0f766e)
+<p align="center">
+<a href="https://github.com/Sattawatyu/Universal-Study-Planner-for-University-in-thai-/actions"><img src="https://github.com/Sattawatyu/Universal-Study-Planner-for-University-in-thai-/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python">
+<img src="https://img.shields.io/badge/Streamlit-1.50%2B-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit">
+<img src="https://img.shields.io/badge/AI-Gemini%20(key%20ของคุณเอง%20ฟรี)-4f46e5" alt="AI">
+<img src="https://img.shields.io/badge/ภาษา-ไทย%20%7C%20English-0f766e" alt="Lang">
+</p>
 
 | หน้าแรก | หน้าจัดการ |
 |---|---|
@@ -32,6 +33,8 @@ Plan your degree at any Thai university. Upload the curriculum PDF and AI pulls 
 | ![](docs/images/u_ai.png) | ![](docs/images/u_grades.png) |
 | **ตารางเรียน** | **โหมดมืด** |
 | ![](docs/images/u_timetable.png) | ![](docs/images/u_dark.png) |
+| **หน้าแรก (โหมดมืด)** | |
+| ![](docs/images/u_entry_dark.png) | |
 
 > ทดสอบกับเล่มหลักสูตรปี 2567 ของคณะเทคโนโลยีสารสนเทศและนวัตกรรม ม.กรุงเทพ (สาขาวิทยาการคอมพิวเตอร์): AI ดึงได้ครบ 81 วิชา หน่วยกิตตรงทุกวิชา ใช้เวลาประมาณ 30 วินาที
 > แต่ AI ยังอ่านผิดได้ ก่อนลงทะเบียนควรตรวจกับเล่มจริงทุกครั้ง
@@ -61,6 +64,17 @@ streamlit run app_v3.py
 
 ห้าม commit `secrets.toml` ขึ้น GitHub (ไฟล์นี้อยู่ใน `.gitignore` แล้ว)
 
+## การทดสอบ
+
+```bash
+pip install pytest
+python -m pytest -q        # 13 tests: ฐานข้อมูล + หน้าเว็บจริงผ่าน Streamlit AppTest
+```
+
+GitHub Actions รันชุดนี้ทุกครั้งที่ push (ใช้ Streamlit และ pandas เวอร์ชันล่าสุด เหมือนบน Streamlit Cloud)
+นอกจากนี้ยังทดสอบแบบ end-to-end ในเบราว์เซอร์จริง (Playwright) ครบ 7 ขั้นตอน: เปิดหน้าแรก → สร้างโปรไฟล์ →
+AI ดึง 81 วิชาจาก PDF หลักสูตร → AI อ่านผลการเรียน → แผนการเรียน → ตารางเรียน → สลับโปรไฟล์/ภาษา
+
 ## ไฟล์ในโปรเจกต์
 
 ```
@@ -68,6 +82,8 @@ app_v3.py              หน้าจอ Streamlit
 planner/db.py          ฐานข้อมูล SQLite, ย้ายข้อมูลจากเวอร์ชันเก่า, export/import .json
 planner/ai_import.py   ส่ง PDF ให้ Gemini แล้วรับผลกลับมาเป็น JSON ตาม schema ที่กำหนด (ไฟล์ใหญ่ใช้ Files API)
 planner/timetable.py   วาดตารางเรียนรายสัปดาห์ (รองรับโหมดมืด)
+planner/glass.py       ธีม glass: พื้นหลังสีเบลอ การ์ดใสขอบโค้ง
+tests/                 pytest (db + AppTest)
 static/                ไอคอนและโลโก้
 .streamlit/config.toml ธีมสว่าง/มืด ฟอนต์ IBM Plex Sans Thai
 ```

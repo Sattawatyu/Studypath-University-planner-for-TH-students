@@ -131,8 +131,9 @@ def plan(name) -> pd.DataFrame:
         if col != "credits":
             df[col] = df[col].fillna("").astype(str).replace("-", "")
     df["grade"] = df["grade"].replace("", "-")
-    order = df["academic_year"].str.extract(r"(\d+)")[0].fillna("9999").astype(int) * 10 + \
-        df["term"].map({"1": 1, "2": 2, "S": 3}).fillna(9)
+    year = pd.to_numeric(df["academic_year"].str.extract(r"(\d+)")[0], errors="coerce").fillna(9999)
+    term = pd.to_numeric(df["term"].map({"1": 1, "2": 2, "S": 3}), errors="coerce").fillna(9)
+    order = year.astype(int) * 10 + term.astype(int)
     return df.assign(_o=order).sort_values(["_o", "course_code"]).drop(columns="_o").reset_index(drop=True)
 
 
