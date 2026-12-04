@@ -5,14 +5,20 @@ AI import: upload the curriculum PDF, type faculty + major, and Gemini lists tha
 """
 import json
 import os
-from html import escape
 from datetime import time
+from html import escape
 
 import pandas as pd
 import streamlit as st
 
 from planner import db, glass
-from planner.ai_import import DEFAULT_MODEL, ImportError_, extract_courses, extract_grades
+from planner.ai_import import (
+    DEFAULT_MODEL,
+    ImportError_,
+    extract_courses,
+    extract_grades,
+)
+from planner.pdf_parse import parse_curriculum, parse_grades
 from planner.timetable import grid
 
 st.set_page_config(page_title="StudyPath · วางแผนการเรียน", page_icon="static/icon.png", layout="wide")
@@ -312,6 +318,29 @@ with tab_plan:
             chart.columns = [status_label(c) for c in chart.columns]
             st.bar_chart(chart, stack=True, height=260, x_label="", y_label=L("หน่วยกิต", "Credits"))
 
+def reader_mode(key, source):
+    """'free' = read the PDF text here (no key, no limit); 'ai' = Gemini with the student's own key."""
+    mode = st.segmented_control(
+        L("วิธีอ่าน", "How to read it"), ["free", "ai"], key=key, width="stretch",
+        default="ai" if source != "none" else "free",
+        format_func={"free": L("อ่านเองในแอป · ฟรี ไม่ต้องมี key", "Read in the app · free, no key"),
+                     "ai": L("ใช้ AI (Gemini) · แม่นกว่า", "Use AI (Gemini) · smarter")}.get) or "free"
+    if mode == "ai":
+        with st.expander("Gemini API key" + (" ✓" if source != "none" else ""), icon=":material/key:",
+                         expanded=source == "none"):
+            st.caption(L("ใช้ key ฟรีของคุณเอง ขอได้ที่ aistudio.google.com/apikey (ใช้โควตาของคุณ ไม่ใช่ของแอป)",
+                         "Use your own free key from aistudio.google.com/apikey (your quota, not the app's)."))
+            typed = st.text_input(L("Gemini API key ของคุณ", "Your Gemini API key"), type="password",
+                                  value=st.session_state.get("own_key", ""), key=f"{key}_own",
+                                  help=L("เก็บไว้แค่ในแท็บนี้ ไม่ได้บันทึกลงไฟล์", "Kept in this tab only, never saved"))
+            st.session_state["own_key"] = typed
+    else:
+        st.caption(L(":material/bolt: อ่านตัวหนังสือใน PDF ด้วยกฎของแอปเอง ใช้ได้ไม่จำกัด ไม่ส่งไฟล์ออกไปไหน "
+                     "แต่ใช้ไม่ได้กับไฟล์สแกนเป็นรูป", ":material/bolt: Reads the PDF text with the app's own rules: unlimited, "
+                     "nothing leaves your machine, but scanned (image) PDFs won't work."))
+    return (mode, *gemini_key())
+
+
 # ------------------------------------------------------------------ tab: AI import
 with tab_ai:
     key, source = gemini_key()
@@ -324,21 +353,29 @@ with tab_ai:
         c1, c2 = st.columns(2)
         fac = c1.text_input(L("2 · คณะ", "2 · Faculty"), prof.get("faculty") or "", key="ai_fac")
         major = c2.text_input(L("3 · สาขาวิชา", "3 · Major"), prof.get("major") or "", key="ai_major")
-        with st.expander("AI key" + (" ✓" if source != "none" else ""), icon=":material/key:"):
-            if source == "app":
-                st.caption(L("ใช้ Gemini key ของแอปอยู่ ถ้าโควตาเต็มใส่ key ของตัวเองด้านล่างได้",
-                             "Using the app's Gemini key. Paste your own below if the quota runs out."))
-            else:
-                st.caption(L("ขอ key ฟรีได้ที่ aistudio.google.com/apikey", "Get a free key at aistudio.google.com/apikey"))
-            st.text_input(L("Gemini API key ของคุณ (ไม่บังคับ)", "Your Gemini API key (optional)"), type="password",
-                          key="own_key", help=L("เก็บไว้แค่ในแท็บนี้ ไม่ได้บันทึกลงไฟล์", "Kept in this tab only, never saved"))
-        go = st.button(L("ให้ AI ดึงรายวิชา", "Pull the courses"), type="primary", width="stretch", icon=":material/auto_awesome:",
-                       disabled=pdf is None or not major.strip() or source == "none")
-        if source == "none":
-            st.warning(L("ต้องมี Gemini API key ก่อน (เปิด AI key ด้านบน)", "A Gemini API key is needed (open AI key above)."),
-                       icon=":material/key:")
+        mode, key, source = reader_mode("cur_mode", source)
+        if mode == "free":
+            prefixes = st.text_input(L("รหัสวิชาที่ต้องการ (ไม่บังคับ)", "Course code prefixes (optional)"), key="cur_prefix",
+                                     placeholder=L("เช่น CS, GE, EN, MA", "e.g. CS, GE, EN, MA"),
+                                     help=L("ถ้า PDF มีหลายสาขา ใส่ตัวอักษรนำหน้ารหัสวิชาของสาขาคุณ จะได้เหลือแต่วิชาที่เกี่ยวข้อง",
+                                            "If the PDF covers many majors, list your course-code letters to keep only those."))
+        go = st.button(L("ดึงรายวิชา", "Pull the courses"), type="primary", width="stretch",
+                       icon=":material/auto_awesome:" if mode == "ai" else ":material/description:",
+                       disabled=pdf is None or (mode == "ai" and (not major.strip() or source == "none")))
 
-    if go:
+    if go and mode == "free":
+        try:
+            res = parse_curriculum(pdf.getvalue(), prefixes=prefixes)
+            res["program"] = major or L("หลักสูตร", "Curriculum")
+            for c in res["courses"]:
+                if st.session_state.lang == "th" and c.get("name_th"):
+                    c["name"] = c["name_th"]
+            st.session_state["ai_result"] = res
+        except Exception as err:                      # unreadable / scanned PDF
+            st.session_state.pop("ai_result", None)
+            st.error(L("อ่าน PDF ไม่ได้ (อาจเป็นไฟล์สแกนเป็นรูป) ลองใช้โหมด AI: ", "Could not read the PDF (maybe a scan). "
+                       "Try AI mode: ") + str(err)[:200])
+    if go and mode == "ai":
         with st.status(L("AI กำลังอ่าน PDF… (ประมาณ 30–60 วินาที)", "AI is reading the PDF… (about 30–60 s)")) as s:
             try:
                 st.session_state["ai_result"] = extract_courses(pdf.getvalue(), fac, major, key, st.session_state.lang)
@@ -365,7 +402,8 @@ with tab_ai:
             if res.get("note"):
                 st.caption(":material/info: " + res["note"])
             pick = pd.DataFrame(res["courses"])
-            pick.insert(0, "add", ~pick["code"].isin(have))
+            in_plan_book = pick["year"].astype(int) > 0
+            pick.insert(0, "add", ~pick["code"].isin(have) & (in_plan_book if in_plan_book.any() else True))
             pick["academic_year"] = pick["year"].map(lambda y: str(entry_year + y - 1) if y else "")
             pick = st.data_editor(
                 pick, hide_index=True, width="stretch", height=420, key="ai_pick", disabled=["code", "prerequisite"],
@@ -400,8 +438,9 @@ with tab_ai:
                 st.session_state.pop("ai_result", None)
                 st.toast(L(f"เพิ่ม {len(chosen)} วิชาแล้ว", f"Added {len(chosen)} courses"), icon=":material/check_circle:")
                 st.rerun()
-            st.caption(L(":material/warning: AI อาจอ่านผิดได้ ตรวจกับเล่มหลักสูตรก่อนลงทะเบียน",
-                         ":material/warning: AI can misread. Check against the curriculum before you register."))
+            st.caption(L(":material/warning: อาจอ่านผิดได้ ตรวจกับเล่มหลักสูตรก่อนลงทะเบียน · วิชาที่อยู่ในแผนการศึกษาของเล่มติ๊กไว้ให้แล้ว",
+                         ":material/warning: It can misread. Check against the curriculum before you register. "
+                         "Courses in the book's study plan are pre-ticked."))
 
 # ------------------------------------------------------------------ tab: import grades
 with tab_grades:
@@ -425,14 +464,22 @@ with tab_grades:
         g_pdf = st.file_uploader(L("PDF ผลการเรียน / Student Checklist", "Grades PDF / Student Checklist"), type=["pdf"],
                                  key="g_pdf")
         g_text = st.text_area(L("หรือวางข้อความที่คัดลอกมา", "…or paste the copied text"), height=120, key="g_text")
-        g_go = st.button(L("ให้ AI อ่านผลการเรียน", "Read my grades"), type="primary", width="stretch", icon=":material/auto_awesome:",
-                         disabled=(g_pdf is None and not g_text.strip()) or source == "none")
-        if source == "none":
-            st.warning(L("ต้องมี Gemini API key ก่อน (ใส่ได้ที่แท็บ ดึงวิชาจาก PDF หลักสูตร → AI key)",
-                         "A Gemini API key is needed (set it in the curriculum tab → AI key)."))
-        st.caption(L(":material/lock: ไฟล์จะถูกส่งให้ Gemini อ่านเท่านั้น แอปไม่ได้เก็บไฟล์ และไม่เคยเห็นรหัสผ่านของคุณ",
-                     ":material/lock: The file is only sent to Gemini to read. The app does not keep it and never sees your password."))
-    if g_go:
+        g_mode, key, source = reader_mode("g_mode", source)
+        g_go = st.button(L("อ่านผลการเรียน", "Read my grades"), type="primary", width="stretch",
+                         icon=":material/auto_awesome:" if g_mode == "ai" else ":material/description:",
+                         disabled=(g_pdf is None and not g_text.strip()) or (g_mode == "ai" and source == "none"))
+        st.caption(L(":material/lock: แอปไม่ได้เก็บไฟล์ และไม่เคยเห็นรหัสผ่านของคุณ"
+                     + (" (โหมด AI ส่งไฟล์ให้ Gemini อ่าน)" if g_mode == "ai" else ""),
+                     ":material/lock: The app does not keep the file and never sees your password"
+                     + (" (AI mode sends it to Gemini to read)." if g_mode == "ai" else ".")))
+    if g_go and g_mode == "free":
+        try:
+            st.session_state["g_result"] = parse_grades(g_pdf.getvalue() if g_pdf else b"", g_text)
+        except Exception as err:
+            st.session_state.pop("g_result", None)
+            st.error(L("อ่าน PDF ไม่ได้ ลองวางข้อความแทน หรือใช้โหมด AI: ", "Could not read the PDF; paste the text "
+                       "instead or use AI mode: ") + str(err)[:200])
+    if g_go and g_mode == "ai":
         with st.status(L("AI กำลังอ่านผลการเรียน…", "AI is reading your grades…")) as s:
             try:
                 st.session_state["g_result"] = extract_grades(key, g_pdf.getvalue() if g_pdf else None, g_text,
