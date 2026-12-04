@@ -12,6 +12,7 @@ import urllib.request
 
 API = "https://generativelanguage.googleapis.com"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODEL = "gemini-3.1-flash-lite"     # used when the default model is overloaded (503)
 INLINE_LIMIT = 15 * 1024 * 1024          # request bodies are capped at 20 MB; base64 adds a third
 
 SCHEMA = {
@@ -61,9 +62,31 @@ def _request(url, body=None, headers=None, method="POST", timeout=300):
             raise ImportError_("API key ไม่ถูกต้อง / The API key was rejected.") from None
         if err.code == 429:
             raise ImportError_("ใช้โควตาฟรีหมดชั่วคราว รอ 1 นาทีแล้วลองใหม่ / Free-tier limit reached, try again in a minute.") from None
+        if err.code >= 500:
+            raise _Busy(f"Gemini error {err.code}") from None
         raise ImportError_(f"Gemini error {err.code}: {str(detail)[:300]}") from None
     except (urllib.error.URLError, TimeoutError) as err:
         raise ImportError_(f"ติดต่อ Gemini ไม่ได้ / Could not reach Gemini: {err}") from None
+
+
+class _Busy(ImportError_):
+    """Gemini said the model is overloaded (5xx); worth retrying or trying another model."""
+
+
+def _generate(model: str, body: dict, key: str) -> bytes:
+    """generateContent with a short retry on 'busy' errors, then one try on FALLBACK_MODEL."""
+    models = [model] + ([FALLBACK_MODEL] if model != FALLBACK_MODEL else [])
+    for i, m in enumerate(models):
+        for wait in (0, 4, 10):
+            time.sleep(wait)
+            try:
+                _, raw = _request(f"{API}/v1beta/models/{m}:generateContent", json.dumps(body).encode(),
+                                  {"x-goog-api-key": key, "Content-Type": "application/json"})
+                return raw
+            except _Busy:
+                if i == len(models) - 1 and wait == 10:
+                    raise ImportError_("Gemini มีคนใช้เยอะชั่วคราว ลองใหม่อีกครั้งในอีกสักครู่ / "
+                                       "Gemini is busy right now, please try again in a moment.") from None
 
 
 def _upload(pdf: bytes, key: str) -> dict:
@@ -111,9 +134,7 @@ def extract_courses(pdf: bytes, faculty: str, major: str, key: str, lang="th", m
         "contents": [{"role": "user", "parts": [part, {"text": prompt}]}],
         "generationConfig": {"responseMimeType": "application/json", "responseSchema": SCHEMA, "temperature": 0.1},
     }
-    model = model or DEFAULT_MODEL
-    _, raw = _request(f"{API}/v1beta/models/{model}:generateContent", json.dumps(body).encode(),
-                      {"x-goog-api-key": key, "Content-Type": "application/json"})
+    raw = _generate(model or DEFAULT_MODEL, body, key)
     data = json.loads(raw)
     try:
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
@@ -188,8 +209,7 @@ def extract_grades(key: str, pdf: bytes = None, text: str = "", lang="th", model
     body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"responseMimeType": "application/json", "responseSchema": GRADES_SCHEMA,
                                  "temperature": 0.1}}
-    _, raw = _request(f"{API}/v1beta/models/{model or DEFAULT_MODEL}:generateContent", json.dumps(body).encode(),
-                      {"x-goog-api-key": key, "Content-Type": "application/json"})
+    raw = _generate(model or DEFAULT_MODEL, body, key)
     data = json.loads(raw)
     try:
         result = json.loads("".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"]))

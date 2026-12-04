@@ -11,7 +11,7 @@ from datetime import time
 import pandas as pd
 import streamlit as st
 
-from planner import db
+from planner import db, glass
 from planner.ai_import import DEFAULT_MODEL, ImportError_, extract_courses, extract_grades
 from planner.timetable import grid
 
@@ -46,100 +46,135 @@ def day_label(code):
 
 
 def gemini_key():
-    """The app's built-in key (Streamlit secrets or env) unless the student typed their own."""
+    """The student's own key. On the owner's own computer the GEMINI_API_KEY env var also works;
+    on the web (Streamlit Cloud) the app never uses a shared key, so nobody spends the owner's quota."""
     own = st.session_state.get("own_key", "").strip()
     if own:
         return own, "own"
-    try:
-        key = st.secrets.get("GEMINI_API_KEY", "")
-    except Exception:                               # no secrets.toml
-        key = ""
-    key = key or os.environ.get("GEMINI_API_KEY", "")
+    key = "" if db.ON_CLOUD else os.environ.get("GEMINI_API_KEY", "")
     return key, ("app" if key else "none")
 
 
-# ------------------------------------------------------------------ sidebar
-with st.sidebar:
-    lang = st.segmented_control("Language", ["th", "en"], default=st.session_state.lang, key="lang_pick",
-                                format_func={"th": "ไทย", "en": "English"}.get, label_visibility="collapsed",
-                                width="stretch")
+# ------------------------------------------------------------------ profiles
+profiles = db.profiles()
+names = [p["student_name"] for p in profiles]
+if "_goto" in st.session_state:
+    st.session_state["active"] = st.session_state.pop("_goto")
+if st.session_state.get("active") not in names:
+    st.session_state.pop("active", None)
+student = st.session_state.get("active")
+
+
+def initials_of(name):
+    """Two letters for Latin names (Mali Jaidee → MJ); the first consonant for Thai names (มะลิ → ม)."""
+    words = name.split()
+    if not words:
+        return "?"
+    if "฀" <= words[0][0] <= "๿":
+        return escape(words[0].lstrip("เแโใไ")[:1] or words[0][0])
+    return escape("".join(w[0] for w in words[:2]).upper())
+
+
+def lang_switch(key):
+    lang = st.segmented_control("Language", ["th", "en"], default=st.session_state.lang, key=key,
+                                format_func={"th": "ไทย", "en": "EN"}.get, label_visibility="collapsed")
     if lang and lang != st.session_state.lang:
         st.session_state.lang = lang
         st.rerun()
 
-    profiles = db.profiles()
-    names = [p["student_name"] for p in profiles]
-    if "_goto" in st.session_state:
-        st.session_state["profile"] = st.session_state.pop("_goto")
-    if st.session_state.get("profile") not in names:
-        st.session_state.pop("profile", None)
-    student = st.selectbox(L("โปรไฟล์", "Profile"), names, key="profile") if names else None
 
-    with st.expander(L("สร้างโปรไฟล์ใหม่", "New profile"), expanded=not names, icon=":material/person_add:"):
-        with st.form("new_profile", clear_on_submit=True, border=False):
-            n_name = st.text_input(L("ชื่อ", "Name"))
-            n_uni = st.text_input(L("มหาวิทยาลัย", "University"))
-            n_fac = st.text_input(L("คณะ", "Faculty"))
-            n_major = st.text_input(L("สาขาวิชา", "Major"))
-            c1, c2 = st.columns(2)
-            n_entry = c1.number_input(L("ปีที่เข้า (พ.ศ.)", "Entry year (B.E.)"), 2550, 2600, db.this_year_be())
-            n_target = c2.number_input(L("หน่วยกิตที่ต้องเรียน", "Credits to graduate"), 1, 300, 130)
-            if st.form_submit_button(L("สร้างโปรไฟล์", "Create profile"), type="primary", width="stretch"):
-                if not n_name.strip():
-                    st.error(L("กรุณาใส่ชื่อ", "Please enter a name"))
-                elif db.add_profile(n_name.strip(), n_uni.strip(), n_fac.strip(), n_major.strip(),
-                                    db.this_year_be() - int(n_entry) + 1, n_entry, n_target):
-                    st.session_state["_goto"] = n_name.strip()
-                    st.rerun()
-                else:
-                    st.error(L("ชื่อนี้มีอยู่แล้ว", "That name already exists"))
-
-    with st.expander(L("เปิดไฟล์แผนที่บันทึกไว้", "Open a saved plan"), expanded=db.ON_CLOUD and not names,
-                     icon=":material/folder_open:"):
-        up = st.file_uploader(L("ไฟล์ .json จากแอปนี้", ".json file from this app"), type=["json"], key="restore")
-        if up is not None and st.button(L("เปิดแผนนี้", "Open this plan"), width="stretch"):
-            try:
-                st.session_state["_goto"] = db.import_profile(up.getvalue())
+def profile_form(key):
+    with st.form(key, clear_on_submit=True, border=False):
+        n_name = st.text_input(L("ชื่อ", "Name"), placeholder=L("เช่น มะลิ", "e.g. Mali"))
+        c1, c2 = st.columns(2)
+        n_uni = c1.text_input(L("มหาวิทยาลัย", "University"), placeholder=L("เช่น ม.กรุงเทพ", "e.g. Bangkok University"))
+        n_fac = c2.text_input(L("คณะ", "Faculty"))
+        n_major = st.text_input(L("สาขาวิชา", "Major"))
+        c1, c2 = st.columns(2)
+        n_entry = c1.number_input(L("ปีที่เข้า (พ.ศ.)", "Entry year (B.E.)"), 2550, 2600, db.this_year_be())
+        n_target = c2.number_input(L("หน่วยกิตที่ต้องเรียน", "Credits to graduate"), 1, 300, 130)
+        if st.form_submit_button(L("เริ่มใช้งาน", "Get started"), type="primary", width="stretch",
+                                 icon=":material/arrow_forward:"):
+            if not n_name.strip():
+                st.error(L("กรุณาใส่ชื่อ", "Please enter a name"))
+            elif db.add_profile(n_name.strip(), n_uni.strip(), n_fac.strip(), n_major.strip(),
+                                db.this_year_be() - int(n_entry) + 1, n_entry, n_target):
+                st.session_state["_goto"] = n_name.strip()
                 st.rerun()
-            except (ValueError, KeyError, json.JSONDecodeError) as err:
-                st.error(L("เปิดไฟล์ไม่ได้: ", "Could not open the file: ") + str(err))
+            else:
+                st.error(L("ชื่อนี้มีอยู่แล้ว", "That name already exists"))
 
-    if student:
-        st.download_button(L("ดาวน์โหลดแผน (.json)", "Download plan (.json)"), db.export_profile(student),
-                           icon=":material/download:",
-                           file_name=f"study-plan-{student}.json", mime="application/json", type="primary",
-                           width="stretch")
-    if not db.ON_CLOUD and not os.environ.get("PLANNER_DB"):
-        st.caption(L(":material/save: ข้อมูลบันทึกอัตโนมัติที่", ":material/save: Saved automatically to"))
-        st.code(str(db.LOCAL_DB), language=None, wrap_lines=True)
-        if os.name == "nt" and st.button(L("เปิดโฟลเดอร์ข้อมูล", "Open data folder"), width="stretch", icon=":material/folder:",
-                                         type="tertiary"):
-            os.startfile(db.LOCAL_DB.parent)
-    if db.ON_CLOUD:
-        st.caption(L(":material/lock: ข้อมูลของคุณแยกจากคนอื่น และอยู่แค่ในแท็บนี้ ดาวน์โหลดแผนเก็บไว้ แล้วเปิดไฟล์ได้ครั้งหน้า",
-                     ":material/lock: Your data is private to this tab. Download the plan to keep it and open it next time."))
 
+def open_file(key):
+    up = st.file_uploader(L("ไฟล์ .json ที่ดาวน์โหลดจากแอปนี้", ".json file downloaded from this app"), type=["json"],
+                          key=key)
+    if up is not None and st.button(L("เปิดแผนนี้", "Open this plan"), type="primary", width="stretch",
+                                    icon=":material/folder_open:", key=key + "_go"):
+        try:
+            st.session_state["_goto"] = db.import_profile(up.getvalue())
+            st.rerun()
+        except (ValueError, KeyError, json.JSONDecodeError) as err:
+            st.error(L("เปิดไฟล์ไม่ได้: ", "Could not open the file: ") + str(err))
+
+
+# ------------------------------------------------------------------ entry page (centred glass card)
 if not student:
-    st.space("medium")
-    st.title(L("วางแผนการเรียนได้ทุกมหาวิทยาลัย", "Plan your degree at any Thai university"))
-    st.caption(L("เริ่มได้ใน 3 ขั้นตอน", "Get started in 3 steps"))
-    cols = st.columns(3)
-    for col, (icon, th, en) in zip(cols, [
-            (":material/person_add:", "**สร้างโปรไฟล์** ที่แถบด้านซ้าย ใส่คณะและสาขา",
-             "**Create a profile** in the sidebar with your faculty and major"),
-            (":material/auto_awesome:", "**อัปโหลด PDF หลักสูตร** แล้วให้ AI ดึงรายวิชาของสาขาให้อัตโนมัติ",
-             "**Upload the curriculum PDF** and let AI pull your major's courses"),
-            (":material/calendar_month:", "**ใส่เกรดและเวลาเรียน** ดู GPAX หน่วยกิตที่เหลือ และตารางเรียนรายสัปดาห์",
-             "**Add grades and class times** to see GPAX, credits left and a weekly timetable")]):
-        with col.container(border=True):
-            st.markdown(f"#### {icon}")
-            st.markdown(L(th, en))
+    st.html(glass.css(DARK, hide_sidebar=True))
+    st.space("large")
+    _, mid, _ = st.columns([1, 1.25, 1])
+    with mid, st.container(key="glass_hero"):
+        top = st.container(horizontal=True, vertical_alignment="center")
+        top.image("static/icon.png", width=52)
+        with top.container(gap=None, width="stretch"):
+            st.markdown(f"**Study Planner**  \n:gray[{L('วางแผนการเรียนได้ทุกมหาวิทยาลัย', 'Plan your degree, any Thai university')}]")
+        with top.container(width="content"):
+            lang_switch("lang_entry")
+        st.space("small")
+        modes = (["enter"] if names else []) + ["new", "file"]
+        mode = st.segmented_control(
+            "mode", modes, default=modes[0], key="entry_mode", label_visibility="collapsed", width="stretch",
+            format_func={"enter": L("เข้าใช้งาน", "Sign in"), "new": L("สร้างโปรไฟล์", "New profile"),
+                         "file": L("เปิดไฟล์", "Open file")}.get) or modes[0]
+        if mode == "enter":
+            st.caption(L("เลือกโปรไฟล์ของคุณ", "Choose your profile"))
+            for i, p in enumerate(profiles):
+                with st.container(horizontal=True, vertical_alignment="center", key=f"pick_{i}"):
+                    st.html(glass.avatar(initials_of(p["student_name"]), 40), width="content")
+                    sub = " · ".join(x for x in [p.get("major"), p.get("university")] if x)
+                    if st.button(f"**{p['student_name']}**" + (f"  \n{sub}" if sub else ""), key=f"go_{p['student_name']}",
+                                 width="stretch", type="tertiary"):
+                        st.session_state["_goto"] = p["student_name"]
+                        st.rerun()
+        elif mode == "new":
+            profile_form("new_profile_entry")
+        else:
+            open_file("restore_entry")
+        st.space("small")
+        if db.ON_CLOUD:
+            st.caption(L(":material/lock: ข้อมูลอยู่แค่ในแท็บนี้ อย่าลืมดาวน์โหลดแผนเก็บไว้",
+                         ":material/lock: Data stays in this tab. Remember to download your plan."))
+        elif not os.environ.get("PLANNER_DB"):
+            st.caption(L(":material/save: บันทึกอัตโนมัติในเครื่อง ", ":material/save: Saved automatically on this computer ")
+                       + f"`{db.LOCAL_DB.parent}`")
     st.stop()
 
+st.html(glass.css(DARK))
 prof = next(p for p in profiles if p["student_name"] == student)
 entry_year = int(prof.get("entry_year") or db.this_year_be())
 
 with st.sidebar:
+    lang_switch("lang_side")
+    with st.container(key="glass_me"):
+        st.html(f'<div style="display:flex;gap:12px;align-items:center">{glass.avatar(initials_of(student), 40)}'
+                f'<div style="min-width:0"><div style="font-weight:600">{escape(student)}</div>'
+                f'<div style="opacity:.6;font-size:.85rem">{escape(prof.get("major") or L("ยังไม่ได้ใส่สาขา", "no major yet"))}'
+                f'</div></div></div>')
+    if st.button(L("สลับโปรไฟล์", "Switch profile"), icon=":material/swap_horiz:", width="stretch"):
+        st.session_state.pop("active", None)
+        st.rerun()
+    st.download_button(L("ดาวน์โหลดแผน (.json)", "Download plan (.json)"), db.export_profile(student),
+                       icon=":material/download:", file_name=f"study-plan-{student}.json", mime="application/json",
+                       type="primary", width="stretch")
     with st.expander(L("ตั้งค่าโปรไฟล์", "Profile settings"), icon=":material/settings:"):
         with st.form("edit_profile", border=False):
             e_uni = st.text_input(L("มหาวิทยาลัย", "University"), prof.get("university") or "")
@@ -162,6 +197,14 @@ with st.sidebar:
         if st.button(L("ลบโปรไฟล์", "Delete profile"), disabled=not sure, width="stretch", icon=":material/delete:"):
             db.delete_profile(student)
             st.rerun()
+    if not db.ON_CLOUD and not os.environ.get("PLANNER_DB"):
+        st.caption(L(":material/save: บันทึกอัตโนมัติที่", ":material/save: Saved automatically to") + f"  \n`{db.LOCAL_DB}`")
+        if os.name == "nt" and st.button(L("เปิดโฟลเดอร์ข้อมูล", "Open data folder"), width="stretch",
+                                         icon=":material/folder:", type="tertiary"):
+            os.startfile(db.LOCAL_DB.parent)
+    elif db.ON_CLOUD:
+        st.caption(L(":material/lock: ข้อมูลอยู่แค่ในแท็บนี้ ดาวน์โหลดแผนเก็บไว้", ":material/lock: Data stays in this tab; "
+                     "download your plan to keep it."))
 
 # ------------------------------------------------------------------ header + metrics
 df = db.plan(student)
@@ -459,8 +502,9 @@ with tab_time:
         with left, st.container(border=True):
             st.markdown("**" + L("ใส่เวลาเรียน", "Set a class time") + "**")
             course = st.selectbox(L("วิชา", "Course"), rows, format_func=lambda r: f"{r['course_code']} {r['course_name']}")
-            day = st.selectbox(L("วัน", "Day"), db.DAYS, format_func=day_label,
-                               index=db.DAYS.index(course["day_of_week"]) if course and course["day_of_week"] in db.DAYS else 0)
+            day_names = {day_label(x): x for x in db.DAYS}
+            day = day_names[st.selectbox(L("วัน", "Day"), list(day_names),
+                                         index=db.DAYS.index(course["day_of_week"]) if course and course["day_of_week"] in db.DAYS else 0)]
             a, b = st.columns(2)
             t0 = a.time_input(L("เริ่ม", "Start"), time(9, 0), step=1800)
             t1 = b.time_input(L("เลิก", "End"), time(12, 0), step=1800)
@@ -499,8 +543,10 @@ with tab_add:
         c1, c2, c3, c4, c5 = st.columns(5)
         cat = c1.text_input(L("หมวด", "Group"), placeholder=L("เช่น วิชาเอก", "e.g. Major"))
         year = c2.selectbox(L("ปีการศึกษา", "Academic year"), [str(v) for v in range(entry_year, entry_year + 6)])
-        term = c3.selectbox(L("เทอม", "Term"), db.TERMS, format_func=TERM_LABEL[st.session_state.lang].get)
-        status = c4.selectbox(L("สถานะ", "Status"), db.STATUSES, format_func=status_label, index=2)
+        term_names = TERM_LABEL[st.session_state.lang]
+        term = {v: k for k, v in term_names.items()}[c3.selectbox(L("เทอม", "Term"), list(term_names.values()))]
+        status_names = {status_label(x): x for x in db.STATUSES}
+        status = status_names[c4.selectbox(L("สถานะ", "Status"), list(status_names), index=2)]
         grade = c5.selectbox(L("เกรด", "Grade"), db.GRADES)
         if st.form_submit_button(L("เพิ่มลงแผน", "Add to plan"), type="primary", icon=":material/add:"):
             if not code.strip() or not name.strip():
