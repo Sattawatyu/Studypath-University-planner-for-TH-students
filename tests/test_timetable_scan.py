@@ -59,3 +59,26 @@ def test_apply_timetable_sets_moves_adds_and_second_meeting():
     assert sorted(term["course_code"]) == ["CS310", "CS310", "CS320", "EN102"]
     assert term["credits"].sum() == 9                      # the second CS310 meeting adds 0 credits
     assert set(term["day_of_week"]) == {"Mon", "Wed", "Tue", "Thu"}
+
+
+def test_merge_rows_drops_duplicates_and_fills_gaps():
+    from planner.timetable_scan import merge_rows
+    a = [{"code": "CS310", "name": "", "day": "Mon", "start": "09:00", "end": "12:00", "room": ""},
+         {"code": "EN102", "name": "English", "day": "", "start": "13:00", "end": "16:00", "room": "B1"}]
+    b = [{"code": "cs310", "name": "Programming", "day": "Mon", "start": "09:00", "end": "12:00", "room": "A5-401"},
+         {"code": "EN102", "name": "English", "day": "Thu", "start": "13:00", "end": "16:00", "room": "B1"},
+         {"code": "GE104", "name": "Aesthetics", "day": "Tue", "start": "09:30", "end": "12:30", "room": ""}]
+    rows = merge_rows(a, b)
+    assert sorted((r["code"].upper(), r["day"]) for r in rows) == [("CS310", "Mon"), ("EN102", "Thu"), ("GE104", "Tue")]
+    cs = next(r for r in rows if r["code"] == "CS310")
+    assert cs["name"] == "Programming" and cs["room"] == "A5-401"
+    en = next(r for r in rows if r["code"] == "EN102")
+    assert en["day"] == "Thu"
+
+
+def test_two_pictures_of_the_same_week_give_each_class_once():
+    from planner.timetable_scan import merge_rows, scan_image
+    rows = merge_rows(*(scan_image((DATA / n).read_bytes()) for n in ("tt_list.png", "tt_grid.png")))
+    assert len({r["code"] for r in rows}) == len(rows) == 5
+    assert all(r["day"] for r in rows)
+    assert all(r["name"] and r["name"] != r["code"] for r in rows)

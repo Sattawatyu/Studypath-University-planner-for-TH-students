@@ -147,3 +147,26 @@ def image_bytes(upload: bytes, mime: str) -> bytes:
 
 
 __all__ = ["DAYS", "day_of", "from_text", "from_boxes", "scan_image", "image_bytes"]
+
+
+def merge_rows(*lists: list[dict]) -> list[dict]:
+    """Join results from several pictures; the same class (code, day, start) seen twice is kept once,
+    filling in a name or room the first copy was missing."""
+    out: dict[tuple, dict] = {}
+    for rows in lists:
+        for r in rows:
+            k = (r.get("code", "").upper(), r.get("day", ""), r.get("start", ""))
+            if k not in out:
+                out[k] = dict(r)
+            else:
+                for f in ("name", "end", "room"):
+                    if not out[k].get(f) and r.get(f):
+                        out[k][f] = r[f]
+    # a class whose day one picture missed but another picture read: keep the one with the day
+    dated = {(c, st): r for (c, d, st), r in out.items() if d}
+    for (c, d, st), r in out.items():
+        if not d and (c, st) in dated:                 # hand its name / room to the dated copy
+            for f in ("name", "end", "room"):
+                if not dated[(c, st)].get(f) and r.get(f):
+                    dated[(c, st)][f] = r[f]
+    return [r for (c, d, st), r in out.items() if d or (c, st) not in dated]

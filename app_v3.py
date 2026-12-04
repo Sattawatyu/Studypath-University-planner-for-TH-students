@@ -21,7 +21,7 @@ from planner.ai_import import (
 )
 from planner.pdf_parse import parse_curriculum, parse_grades
 from planner.timetable import grid
-from planner.timetable_scan import from_text, image_bytes, scan_image
+from planner.timetable_scan import merge_rows, from_text, image_bytes, scan_image
 
 st.set_page_config(page_title="StudyPath · วางแผนการเรียน", page_icon="static/icon.png", layout="wide")
 DARK = st.context.theme.type == "dark"
@@ -545,8 +545,10 @@ def scan_timetable():
         s_term = {v: k for k, v in term_names.items()}[c2.selectbox(L("เทอม", "Term"), list(term_names.values()),
                                                                      index=list(term_names).index(t0) if t0 in term_names else 0,
                                                                      key="sc_term")]
-        img = st.file_uploader(L("รูปตารางเรียน", "Timetable picture"), type=["png", "jpg", "jpeg", "webp", "pdf"],
-                               key="sc_img")
+        imgs = st.file_uploader(L("รูปตารางเรียน (เลือกได้หลายรูป)", "Timetable pictures (several allowed)"),
+                                type=["png", "jpg", "jpeg", "webp", "pdf"], key="sc_img", accept_multiple_files=True,
+                                help=L("เช่น ตารางที่ต้องเลื่อนจอหลายครั้ง หรือแยกรูปจันทร์-พุธ กับ พฤหัส-เสาร์ วิชาที่ซ้ำกันในหลายรูปจะเหลือแถวเดียว",
+                                       "e.g. a long table split over several screenshots. A class seen in two pictures is kept once."))
         txt = st.text_area(L("หรือวางข้อความ", "…or paste text"), height=80, key="sc_txt",
                            placeholder="CS310 Computer Programming I  จ. 09:00-12:00  A5-401")
         mode, key, source = reader_mode("sc_mode", gemini_key()[1], L(
@@ -556,29 +558,44 @@ def scan_timetable():
             "for Thai day names or blurry photos use AI mode or fix the table below."))
         go = st.button(L("อ่านตารางเรียน", "Read the timetable"), type="primary", width="stretch",
                        icon=":material/document_scanner:",
-                       disabled=(img is None and not txt.strip()) or (mode == "ai" and img is not None and source == "none"))
+                       disabled=(not imgs and not txt.strip()) or (mode == "ai" and bool(imgs) and source == "none"))
         if go:
-            with st.spinner(L("กำลังอ่าน…", "Reading…")):
+            results, failed = [], []
+            if txt.strip():
+                results.append(from_text(txt))
+            bar = st.progress(0.0, text=L("กำลังอ่าน…", "Reading…")) if imgs else None
+            for i, img in enumerate(imgs or []):
+                bar.progress(i / len(imgs), text=L(f"กำลังอ่านรูป {i + 1}/{len(imgs)} · {img.name}",
+                                                   f"Reading picture {i + 1}/{len(imgs)} · {img.name}"))
                 try:
-                    if img is None:
-                        found = from_text(txt)
-                    elif mode == "ai":
-                        found = extract_timetable(img.getvalue(), img.type or "image/png", key)
+                    if mode == "ai":
+                        results.append(extract_timetable(img.getvalue(), img.type or "image/png", key))
                     else:
-                        found = scan_image(image_bytes(img.getvalue(), img.type))
-                    st.session_state["sc_rows"] = found
-                except ImportError_ as err:
-                    st.error(str(err))
+                        results.append(scan_image(image_bytes(img.getvalue(), img.type)))
                 except ModuleNotFoundError:
                     st.error(L("ยังไม่ได้ติดตั้ง OCR: pip install rapidocr-onnxruntime หรือใช้โหมด AI",
                                "OCR is not installed: pip install rapidocr-onnxruntime, or use AI mode."))
+                    break
+                except ImportError_ as err:                # AI: bad key, quota, busy
+                    failed.append(f"{img.name}: {err}")
                 except Exception as err:                   # unreadable picture
-                    st.error(L("อ่านรูปนี้ไม่ได้: ", "Could not read this picture: ") + str(err)[:200])
+                    failed.append(f"{img.name}: {str(err)[:160]}")
+            if bar:
+                bar.empty()
+            for f in failed:
+                st.error(L("อ่านไม่ได้ · ", "Could not read · ") + f)
+            if results or not failed:
+                st.session_state["sc_rows"] = merge_rows(*results)
+                if imgs:
+                    st.session_state["sc_note"] = L(f"อ่านแล้ว {len(imgs) - len(failed)}/{len(imgs)} รูป",
+                                                    f"Read {len(imgs) - len(failed)}/{len(imgs)} pictures")
         found = st.session_state.get("sc_rows")
         if found is not None:
             if not found:
                 st.warning(L("ไม่พบรหัสวิชาคู่กับเวลาเรียนในรูปนี้", "No course codes with class times found."))
             else:
+                if st.session_state.get("sc_note"):
+                    st.caption(st.session_state["sc_note"] + L(f" · พบ {len(found)} คาบ", f" · {len(found)} classes found"))
                 in_term = set(df[(df["academic_year"] == s_year) & (df["term"] == s_term)]["course_code"])
                 anywhere = set(df[df["status"] != "passed"]["course_code"])
                 tbl = pd.DataFrame(found)
@@ -602,6 +619,7 @@ def scan_timetable():
                              icon=":material/save:", disabled=bool(no_day) or tbl.empty):
                     timed, moved, added = db.apply_timetable(student, s_year, s_term, tbl.fillna("").to_dict("records"))
                     st.session_state.pop("sc_rows", None)
+                    st.session_state.pop("sc_note", None)
                     st.session_state["tt_term"] = f"{s_year}/{s_term}"
                     st.toast(L(f"ใส่เวลา {timed} · ย้ายมา {moved} · เพิ่มใหม่ {added}",
                                f"Timed {timed} · moved {moved} · added {added}"), icon=":material/check_circle:")
