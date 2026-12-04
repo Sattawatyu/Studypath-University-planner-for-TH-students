@@ -200,6 +200,55 @@ def set_time(plan_id, day, start, end, room):
                   (day, start, end, room, int(plan_id)))
 
 
+def apply_timetable(name, year, term, rows):
+    """Put scanned class times into the plan for one term. Returns (timed, moved, added).
+
+    A course already in this term gets the time. One planned for another term (not passed) moves to this term.
+    A code not in the plan is added as "studying". A second meeting of the same course (two days a week) is a
+    0-credit row so credits are not counted twice.
+    """
+    timed = moved = added = 0
+    used = set()
+    with connect() as c:
+        for r in rows:
+            code = str(r["code"]).replace(" ", "").upper()
+            norm = "REPLACE(UPPER(course_code), ' ', '')"
+            here = c.execute(f"SELECT plan_id FROM study_plans WHERE student_name=? AND {norm}=? AND academic_year=? "
+                             "AND term=? ORDER BY plan_id", (name, code, year, term)).fetchall()
+            free = [h["plan_id"] for h in here if h["plan_id"] not in used]
+            values = (r.get("day") or "", r.get("start") or "", r.get("end") or "", r.get("room") or "")
+            if free:
+                pid = free[0]
+                timed += 1
+            elif here:                                         # another meeting of a course already timed
+                cur = c.execute("SELECT * FROM study_plans WHERE plan_id=?", (here[0]["plan_id"],)).fetchone()
+                pid = c.execute(f"INSERT INTO study_plans (student_name, {', '.join(PLAN_COLS)}) "
+                                f"VALUES (?{', ?' * len(PLAN_COLS)})",
+                                (name, cur["course_code"], cur["course_name"], 0, cur["category"], term, year,
+                                 cur["status"], "-", "", "", "", "", "")).lastrowid
+                timed += 1
+            elif other := c.execute(f"SELECT plan_id FROM study_plans WHERE student_name=? AND {norm}=? "
+                                    "AND status!='passed' ORDER BY plan_id LIMIT 1", (name, code)).fetchone():
+                pid = other["plan_id"]
+                c.execute("UPDATE study_plans SET academic_year=?, term=?, status='studying' WHERE plan_id=?",
+                          (year, term, pid))
+                moved += 1
+            else:                                              # new, or a retake of a course passed/failed before
+                known = c.execute(f"SELECT course_name, credits, category FROM study_plans WHERE student_name=? "
+                                  f"AND {norm}=? ORDER BY plan_id DESC LIMIT 1", (name, code)).fetchone()
+                pid = c.execute(f"INSERT INTO study_plans (student_name, {', '.join(PLAN_COLS)}) "
+                                f"VALUES (?{', ?' * len(PLAN_COLS)})",
+                                (name, code, r.get("name") or (known["course_name"] if known else code),
+                                 int(r.get("credits") or (known["credits"] if known else 3)),
+                                 known["category"] if known else "", term, year,
+                                 "studying", "-", "", "", "", "", "")).lastrowid
+                added += 1
+            used.add(pid)
+            c.execute("UPDATE study_plans SET day_of_week=?, start_time=?, end_time=?, building=? WHERE plan_id=?",
+                      (*values, pid))
+    return timed, moved, added
+
+
 # ------------------------------------------------------------------ stats
 def gpax(df):
     g = df[(df["status"] == "passed") & df["grade"].isin(list(GRADE_POINTS))]

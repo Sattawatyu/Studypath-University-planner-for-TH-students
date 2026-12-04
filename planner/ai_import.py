@@ -228,3 +228,52 @@ def extract_grades(key: str, pdf: bytes = None, text: str = "", lang="th", model
                      "status": status})
     result["courses"] = rows
     return result
+
+
+TIMETABLE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "classes": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "code": {"type": "STRING", "description": "Course code without spaces, e.g. CS310"},
+                    "name": {"type": "STRING"},
+                    "day": {"type": "STRING", "enum": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]},
+                    "start": {"type": "STRING", "description": "24-hour HH:MM"},
+                    "end": {"type": "STRING", "description": "24-hour HH:MM"},
+                    "room": {"type": "STRING", "description": "Room/building, empty if none"},
+                },
+                "required": ["code", "day", "start", "end"],
+            },
+        },
+    },
+    "required": ["classes"],
+}
+
+
+def extract_timetable(image: bytes, mime: str, key: str, model=None) -> list[dict]:
+    """Read a timetable picture (registration screenshot, weekly grid, photo) or PDF into class rows."""
+    if not key:
+        raise ImportError_("ยังไม่มี Gemini API key / No Gemini API key.")
+    if len(image) > 15 * 1024 * 1024:
+        raise ImportError_("ไฟล์ใหญ่เกิน 15 MB / File is larger than 15 MB.")
+    body = {"contents": [{"role": "user", "parts": [
+        {"inline_data": {"mime_type": mime, "data": base64.b64encode(image).decode()}},
+        {"text": "This is a university student's class timetable (Thai or English). List every class meeting: "
+                 "course code, course name if shown, day of week, start and end time (24-hour HH:MM) and room. "
+                 "A course that meets on two days is two items. Thai days: จ/จันทร์=Mon, อ/อังคาร=Tue, พ/พุธ=Wed, "
+                 "พฤ/พฤหัสบดี=Thu, ศ/ศุกร์=Fri, ส/เสาร์=Sat, อา/อาทิตย์=Sun. Do not invent classes."}]}],
+        "generationConfig": {"responseMimeType": "application/json", "responseSchema": TIMETABLE_SCHEMA,
+                             "temperature": 0.1}}
+    raw = _generate(model or DEFAULT_MODEL, body, key)
+    try:
+        text = json.loads(raw)["candidates"][0]["content"]["parts"][0]["text"]
+        rows = json.loads(text)["classes"]
+    except (KeyError, IndexError, ValueError):
+        raise ImportError_("AI ตอบกลับมาในรูปแบบที่อ่านไม่ได้ ลองใหม่อีกครั้ง / Unreadable AI reply, try again.") from None
+    for r in rows:
+        r["code"] = r["code"].replace(" ", "").upper()
+        r.setdefault("name", ""); r.setdefault("room", "")
+    return rows

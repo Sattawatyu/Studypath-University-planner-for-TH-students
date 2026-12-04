@@ -17,9 +17,11 @@ from planner.ai_import import (
     ImportError_,
     extract_courses,
     extract_grades,
+    extract_timetable,
 )
 from planner.pdf_parse import parse_curriculum, parse_grades
 from planner.timetable import grid
+from planner.timetable_scan import from_text, image_bytes, scan_image
 
 st.set_page_config(page_title="StudyPath · วางแผนการเรียน", page_icon="static/icon.png", layout="wide")
 DARK = st.context.theme.type == "dark"
@@ -318,7 +320,7 @@ with tab_plan:
             chart.columns = [status_label(c) for c in chart.columns]
             st.bar_chart(chart, stack=True, height=260, x_label="", y_label=L("หน่วยกิต", "Credits"))
 
-def reader_mode(key, source):
+def reader_mode(key, source, free_note=None):
     """'free' = read the PDF text here (no key, no limit); 'ai' = Gemini with the student's own key."""
     mode = st.segmented_control(
         L("วิธีอ่าน", "How to read it"), ["free", "ai"], key=key, width="stretch",
@@ -335,9 +337,9 @@ def reader_mode(key, source):
                                   help=L("เก็บไว้แค่ในแท็บนี้ ไม่ได้บันทึกลงไฟล์", "Kept in this tab only, never saved"))
             st.session_state["own_key"] = typed
     else:
-        st.caption(L(":material/bolt: อ่านตัวหนังสือใน PDF ด้วยกฎของแอปเอง ใช้ได้ไม่จำกัด ไม่ส่งไฟล์ออกไปไหน "
-                     "แต่ใช้ไม่ได้กับไฟล์สแกนเป็นรูป", ":material/bolt: Reads the PDF text with the app's own rules: unlimited, "
-                     "nothing leaves your machine, but scanned (image) PDFs won't work."))
+        st.caption(free_note or L(":material/bolt: อ่านตัวหนังสือใน PDF ด้วยกฎของแอปเอง ใช้ได้ไม่จำกัด ไม่ส่งไฟล์ออกไปไหน "
+                                  "แต่ใช้ไม่ได้กับไฟล์สแกนเป็นรูป", ":material/bolt: Reads the PDF text with the app's own "
+                                  "rules: unlimited, nothing leaves your machine, but scanned (image) PDFs won't work."))
     return (mode, *gemini_key())
 
 
@@ -526,8 +528,89 @@ with tab_grades:
             st.caption(L("วิชาที่อยู่ในแผนแล้วจะถูกเปลี่ยนสถานะ/เกรดให้ ไม่เพิ่มซ้ำ · ตรวจเกรดกับเอกสารจริงก่อนบันทึก",
                          "Courses already in the plan are updated, not duplicated · check grades against the document first"))
 
+def scan_timetable():
+    """Picture / PDF / pasted text of the registration result → class times in the plan."""
+    timed_any = bool((df["day_of_week"] != "").any())
+    with st.expander(L("สแกนตารางเรียนจากรูป", "Scan a timetable picture"), icon=":material/document_scanner:",
+                     expanded=not timed_any):
+        st.caption(L("ใช้ภาพหน้าจอผลลงทะเบียน ตารางเรียนรายสัปดาห์ หรือรูปถ่าย (PNG/JPG/PDF) หรือวางข้อความที่คัดลอกมา",
+                     "Use a screenshot of your registration result, a weekly grid or a photo (PNG/JPG/PDF), or paste text."))
+        cur = df[df["status"] == "studying"]
+        y0 = cur.iloc[0]["academic_year"] if not cur.empty else str(db.this_year_be())
+        t0 = cur.iloc[0]["term"] if not cur.empty else "1"
+        years = sorted({str(v) for v in range(entry_year, entry_year + 6)} | {y0})
+        c1, c2 = st.columns(2)
+        s_year = c1.selectbox(L("ปีการศึกษา", "Academic year"), years, index=years.index(y0), key="sc_year")
+        term_names = TERM_LABEL[st.session_state.lang]
+        s_term = {v: k for k, v in term_names.items()}[c2.selectbox(L("เทอม", "Term"), list(term_names.values()),
+                                                                     index=list(term_names).index(t0) if t0 in term_names else 0,
+                                                                     key="sc_term")]
+        img = st.file_uploader(L("รูปตารางเรียน", "Timetable picture"), type=["png", "jpg", "jpeg", "webp", "pdf"],
+                               key="sc_img")
+        txt = st.text_area(L("หรือวางข้อความ", "…or paste text"), height=80, key="sc_txt",
+                           placeholder="CS310 Computer Programming I  จ. 09:00-12:00  A5-401")
+        mode, key, source = reader_mode("sc_mode", gemini_key()[1], L(
+            ":material/bolt: อ่านรูปด้วย OCR ในเครื่อง ฟรี ไม่จำกัด อ่านรหัสวิชา เวลา ห้อง และชื่อวันภาษาอังกฤษได้ดี "
+            "ถ้าชื่อวันเป็นภาษาไทยหรือรูปไม่ชัด ใช้โหมด AI หรือแก้ในตารางด้านล่าง",
+            ":material/bolt: OCR on this machine: free and unlimited. Reads codes, times, rooms and English day names; "
+            "for Thai day names or blurry photos use AI mode or fix the table below."))
+        go = st.button(L("อ่านตารางเรียน", "Read the timetable"), type="primary", width="stretch",
+                       icon=":material/document_scanner:",
+                       disabled=(img is None and not txt.strip()) or (mode == "ai" and img is not None and source == "none"))
+        if go:
+            with st.spinner(L("กำลังอ่าน…", "Reading…")):
+                try:
+                    if img is None:
+                        found = from_text(txt)
+                    elif mode == "ai":
+                        found = extract_timetable(img.getvalue(), img.type or "image/png", key)
+                    else:
+                        found = scan_image(image_bytes(img.getvalue(), img.type))
+                    st.session_state["sc_rows"] = found
+                except ImportError_ as err:
+                    st.error(str(err))
+                except ModuleNotFoundError:
+                    st.error(L("ยังไม่ได้ติดตั้ง OCR: pip install rapidocr-onnxruntime หรือใช้โหมด AI",
+                               "OCR is not installed: pip install rapidocr-onnxruntime, or use AI mode."))
+                except Exception as err:                   # unreadable picture
+                    st.error(L("อ่านรูปนี้ไม่ได้: ", "Could not read this picture: ") + str(err)[:200])
+        found = st.session_state.get("sc_rows")
+        if found is not None:
+            if not found:
+                st.warning(L("ไม่พบรหัสวิชาคู่กับเวลาเรียนในรูปนี้", "No course codes with class times found."))
+            else:
+                in_term = set(df[(df["academic_year"] == s_year) & (df["term"] == s_term)]["course_code"])
+                anywhere = set(df[df["status"] != "passed"]["course_code"])
+                tbl = pd.DataFrame(found)
+                tbl["action"] = tbl["code"].map(lambda c: L("ใส่เวลา", "set time") if c in in_term else
+                                                L("ย้ายมาเทอมนี้", "move here") if c in anywhere else
+                                                L("เพิ่มวิชาใหม่", "add course"))
+                tbl = st.data_editor(
+                    tbl, hide_index=True, width="stretch", key="sc_edit", num_rows="dynamic",
+                    column_order=["action", "code", "name", "day", "start", "end", "room"],
+                    disabled=["action"],
+                    column_config={
+                        "action": L("จะทำอะไร", "Action"), "code": L("รหัส", "Code"),
+                        "name": st.column_config.TextColumn(L("ชื่อวิชา", "Course"), width="medium"),
+                        "day": st.column_config.SelectboxColumn(L("วัน", "Day"), options=db.DAYS, required=False),
+                        "start": L("เริ่ม", "Start"), "end": L("เลิก", "End"), "room": L("ห้อง", "Room")})
+                no_day = tbl["day"].fillna("").eq("").sum()
+                if no_day:
+                    st.warning(L(f"มี {no_day} แถวที่ยังไม่มีวัน เลือกวันในตารางก่อนบันทึก",
+                                 f"{no_day} rows have no day yet; pick one in the table first."))
+                if st.button(L(f"บันทึกลงเทอม {s_term}/{s_year}", f"Save to term {s_term}/{s_year}"), type="primary",
+                             icon=":material/save:", disabled=bool(no_day) or tbl.empty):
+                    timed, moved, added = db.apply_timetable(student, s_year, s_term, tbl.fillna("").to_dict("records"))
+                    st.session_state.pop("sc_rows", None)
+                    st.session_state["tt_term"] = f"{s_year}/{s_term}"
+                    st.toast(L(f"ใส่เวลา {timed} · ย้ายมา {moved} · เพิ่มใหม่ {added}",
+                               f"Timed {timed} · moved {moved} · added {added}"), icon=":material/check_circle:")
+                    st.rerun()
+
+
 # ------------------------------------------------------------------ tab: timetable
 with tab_time:
+    scan_timetable()
     terms = df[(df["academic_year"] != "") & df["status"].isin(["studying", "planned"])]
     options = sorted({f"{r.academic_year}/{r.term}" for r in terms.itertuples()})
     if not options:
