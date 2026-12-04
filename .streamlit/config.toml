@@ -1,5 +1,7 @@
 [server]
 enableStaticServing = true
+# rerun open pages by themselves whenever a .py file changes (no refresh)
+runOnSave = true
 
 [client]
 toolbarMode = "viewer"
