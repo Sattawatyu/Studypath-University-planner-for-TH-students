@@ -6,7 +6,7 @@ from .db import DAYS, to_min
 PALETTE = ["#2563eb", "#059669", "#d97706", "#db2777", "#7c3aed", "#0891b2", "#dc2626", "#4d7c0f"]
 
 
-def grid(rows, day_labels, clash_ids=()):
+def grid(rows, day_labels, clash_ids=(), dark=False):
     rows = [r for r in rows if r["day_of_week"] in DAYS and to_min(r["start_time"]) is not None
             and to_min(r["end_time"]) is not None]
     if not rows:
@@ -30,23 +30,25 @@ def grid(rows, day_labels, clash_ids=()):
             top = int((to_min(r["start_time"]) - start) * px)
             h = int((to_min(r["end_time"]) - to_min(r["start_time"])) * px)
             warn = " clash" if r.get("plan_id") in clash_ids else ""
-            room = f'<div class="r">📍 {escape(r["building"])}</div>' if r.get("building") else ""
+            room = f'<div class="r">{escape(r["building"])}</div>' if r.get("building") else ""
             blocks.append(f'<div class="b{warn}" style="top:{top}px;height:{h - 3}px;--c:{c}">'
                           f'<div class="c">{escape(r["course_code"])}</div><div class="n">{escape(r["course_name"])}</div>'
                           f'<div class="t">{escape(r["start_time"])}–{escape(r["end_time"])}</div>{room}</div>')
         cols.append(f'<div class="d"><div class="dh">{escape(day_labels[d])}</div>'
                     f'<div class="dc" style="height:{height}px">{lines}{"".join(blocks)}</div></div>')
+    bg, line, head, sub, ink, mix = (("#12151c", "#232834", "#cbd5e1", "#94a3b8", "#e5e7eb", "#161a22") if dark else
+                                     ("#f8f9fb", "#e5e7eb", "#334155", "#64748b", "#0f172a", "white"))
     return f"""<style>
 .tt{{display:flex;gap:6px;font-family:inherit;font-size:12px;overflow-x:auto}}
-.tt .ax{{position:relative;width:44px;flex:none;margin-top:30px;height:{height}px;color:#64748b}}
+.tt .ax{{position:relative;width:44px;flex:none;margin-top:30px;height:{height}px;color:{sub}}}
 .tt .h{{position:absolute;transform:translateY(-50%)}}
 .tt .d{{flex:1;min-width:110px}}
-.tt .dh{{height:30px;line-height:30px;text-align:center;font-weight:600;color:#334155}}
-.tt .dc{{position:relative;background:#f8fafc;border-radius:10px}}
-.tt .l{{position:absolute;left:0;right:0;border-top:1px dashed #e2e8f0}}
+.tt .dh{{height:30px;line-height:30px;text-align:center;font-weight:600;color:{head}}}
+.tt .dc{{position:relative;background:{bg};border-radius:10px}}
+.tt .l{{position:absolute;left:0;right:0;border-top:1px dashed {line}}}
 .tt .b{{position:absolute;left:3px;right:3px;border-radius:8px;padding:4px 7px;overflow:hidden;
-        background:color-mix(in srgb,var(--c) 14%,white);border-left:4px solid var(--c);color:#0f172a}}
+        background:color-mix(in srgb,var(--c) 18%,{mix});border-left:3px solid var(--c);color:{ink}}}
 .tt .b.clash{{outline:2px solid #dc2626}}
 .tt .c{{font-weight:700;color:var(--c)}} .tt .n{{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.tt .t,.tt .r{{color:#475569}}
+.tt .t,.tt .r{{color:{sub}}}
 </style><div class="tt"><div class="ax">{hours}</div>{"".join(cols)}</div>"""

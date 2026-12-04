@@ -1,8 +1,52 @@
-[theme]
-primaryColor = "#4f46e5"
+[server]
+enableStaticServing = true
 
 [client]
-toolbarMode = "minimal"
+toolbarMode = "viewer"
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+font = "'IBM Plex Sans Thai':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap"
+headingFontWeights = [650, 600, 600, 600, 500, 500]
+headingFontSizes = ["30px", "22px", "18px", "16px", "14px", "13px"]
+baseFontSize = 15
+baseRadius = "10px"
+buttonRadius = "10px"
+showWidgetBorder = true
+showSidebarBorder = true
+linkUnderline = false
+chartCategoricalColors = ["#4f46e5", "#16a34a", "#f59e0b", "#db2777", "#0891b2", "#7c3aed"]
+
+[theme.light]
+primaryColor = "#4f46e5"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f5f7"
+textColor = "#111827"
+borderColor = "#e5e7eb"
+dataframeBorderColor = "#eceef1"
+dataframeHeaderBackgroundColor = "#f8f9fb"
+greenColor = "#16a34a"
+redColor = "#dc2626"
+
+[theme.light.sidebar]
+backgroundColor = "#f8f9fb"
+secondaryBackgroundColor = "#ffffff"
+borderColor = "#e5e7eb"
+
+[theme.dark]
+primaryColor = "#6366f1"
+backgroundColor = "#0b0d12"
+secondaryBackgroundColor = "#161a22"
+textColor = "#e5e7eb"
+borderColor = "#262b36"
+dataframeBorderColor = "#222733"
+dataframeHeaderBackgroundColor = "#12151c"
+greenColor = "#4ade80"
+redColor = "#f87171"
+
+[theme.dark.sidebar]
+backgroundColor = "#0f1218"
+secondaryBackgroundColor = "#161a22"
+borderColor = "#222733"

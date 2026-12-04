@@ -132,3 +132,79 @@ def extract_courses(pdf: bytes, faculty: str, major: str, key: str, lang="th", m
                         "year": int(c.get("year") or 0), "term": str(c.get("term") or "").strip().upper()[:1]})
     result["courses"] = courses
     return result
+
+
+GRADES_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "found": {"type": "BOOLEAN", "description": "false if the document has no course results"},
+        "note": {"type": "STRING", "description": "Short note, e.g. GPAX printed on the document"},
+        "gpax": {"type": "NUMBER", "description": "Cumulative GPA printed on the document, 0 if none"},
+        "courses": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "code": {"type": "STRING"},
+                    "name": {"type": "STRING"},
+                    "credits": {"type": "INTEGER"},
+                    "grade": {"type": "STRING", "description": "Letter grade as printed (A, B+, ..., F, S, U, W, I); empty if not graded yet"},
+                    "academic_year": {"type": "STRING", "description": "Buddhist-era academic year, e.g. 2567; empty if unknown"},
+                    "term": {"type": "STRING", "description": "1, 2 or S (summer); empty if unknown"},
+                    "category": {"type": "STRING", "description": "Curriculum group if shown, else empty"},
+                    "status": {"type": "STRING", "enum": ["passed", "studying", "failed"],
+                               "description": "passed = has a passing grade, studying = registered but no grade yet, failed = F/U/W"},
+                },
+                "required": ["code", "name", "credits", "grade", "status"],
+            },
+        },
+    },
+    "required": ["found", "courses"],
+}
+
+
+def extract_grades(key: str, pdf: bytes = None, text: str = "", lang="th", model=None) -> dict:
+    """Courses already taken (with grades) from a graduation checklist / transcript, as a PDF or pasted text."""
+    if not key:
+        raise ImportError_("ยังไม่มี Gemini API key / No Gemini API key.")
+    parts = []
+    if pdf:
+        if not pdf.startswith(b"%PDF"):
+            raise ImportError_("ไฟล์นี้ไม่ใช่ PDF / This file is not a PDF.")
+        parts.append({"inline_data": {"mime_type": "application/pdf", "data": base64.b64encode(pdf).decode()}}
+                     if len(pdf) <= INLINE_LIMIT else _upload(pdf, key))
+    if text.strip():
+        parts.append({"text": "Document text pasted by the student:\n" + text.strip()[:200000]})
+    if not parts:
+        raise ImportError_("ยังไม่ได้ใส่ไฟล์หรือข้อความ / Nothing to read.")
+    language = "Thai" if lang == "th" else "English"
+    parts.append({"text": (
+        "This is a student's own graduation checklist or transcript from their university. "
+        "List every course the student has registered for, with the letter grade exactly as printed and the "
+        "academic year (Buddhist era) and term it was taken. Courses that are only listed as required but were "
+        "never registered must NOT be included. Courses registered this term without a grade: status studying, "
+        "grade empty. Copy course codes without spaces. "
+        f"Write course names in {language} when available, otherwise as printed. Do not invent anything.")})
+    body = {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseMimeType": "application/json", "responseSchema": GRADES_SCHEMA,
+                                 "temperature": 0.1}}
+    _, raw = _request(f"{API}/v1beta/models/{model or DEFAULT_MODEL}:generateContent", json.dumps(body).encode(),
+                      {"x-goog-api-key": key, "Content-Type": "application/json"})
+    data = json.loads(raw)
+    try:
+        result = json.loads("".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"]))
+    except (KeyError, IndexError, ValueError):
+        raise ImportError_("อ่านผลจาก AI ไม่ได้ ลองใหม่อีกครั้ง / Could not read the AI answer, try again.") from None
+    rows = []
+    for c in result.get("courses", []):
+        code = str(c.get("code", "")).replace(" ", "").upper()
+        if not code:
+            continue
+        grade = str(c.get("grade") or "").strip().upper()
+        status = c.get("status") if c.get("status") in ("passed", "studying", "failed") else "passed"
+        rows.append({"code": code, "name": str(c.get("name", "")).strip(), "credits": int(c.get("credits") or 0),
+                     "grade": grade or "-", "academic_year": str(c.get("academic_year") or "").strip(),
+                     "term": str(c.get("term") or "").strip().upper()[:1], "category": str(c.get("category") or "").strip(),
+                     "status": status})
+    result["courses"] = rows
+    return result

@@ -161,6 +161,38 @@ def save_plan(name, original: pd.DataFrame, edited: pd.DataFrame):
                           f"VALUES (?{', ?' * len(PLAN_COLS)})", (name, *values))
 
 
+def apply_results(name, rows):
+    """Merge courses taken (from a checklist/transcript) into the plan.
+
+    A course already in the plan is updated in place (its not-yet-passed row), so planned courses turn into
+    passed ones instead of appearing twice. A retake that failed before keeps both rows. Returns (updated, added).
+    """
+    updated = added = 0
+    with connect() as c:
+        for r in rows:
+            status = "passed" if r["status"] == "passed" else "studying" if r["status"] == "studying" else "passed"
+            grade = r.get("grade") or "-"
+            existing = c.execute("""SELECT plan_id FROM study_plans WHERE student_name=?
+                                    AND REPLACE(UPPER(course_code), ' ', '')=? AND status!='passed'
+                                    ORDER BY plan_id LIMIT 1""", (name, r["code"])).fetchone()
+            same = c.execute("""SELECT plan_id FROM study_plans WHERE student_name=? AND REPLACE(UPPER(course_code), ' ', '')=?
+                                AND academic_year=? AND term=?""",
+                             (name, r["code"], r.get("academic_year") or "", r.get("term") or "")).fetchone()
+            target = same or existing
+            if target:
+                c.execute("""UPDATE study_plans SET status=?, grade=?, academic_year=COALESCE(NULLIF(?, ''), academic_year),
+                             term=COALESCE(NULLIF(?, ''), term), credits=COALESCE(NULLIF(?, 0), credits) WHERE plan_id=?""",
+                          (status, grade, r.get("academic_year") or "", r.get("term") or "", int(r.get("credits") or 0),
+                           target["plan_id"]))
+                updated += 1
+            else:
+                c.execute(f"INSERT INTO study_plans (student_name, {', '.join(PLAN_COLS)}) VALUES (?{', ?' * len(PLAN_COLS)})",
+                          (name, r["code"], r.get("name", ""), int(r.get("credits") or 0), r.get("category", ""),
+                           r.get("term", ""), r.get("academic_year", ""), status, grade, "", "", "", "", ""))
+                added += 1
+    return updated, added
+
+
 def set_time(plan_id, day, start, end, room):
     with connect() as c:
         c.execute("UPDATE study_plans SET day_of_week=?, start_time=?, end_time=?, building=? WHERE plan_id=?",
