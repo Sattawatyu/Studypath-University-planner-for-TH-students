@@ -1,535 +1,405 @@
-import streamlit as st
-import sqlite3
+"""Universal Study Planner: plan courses, grades and a weekly timetable for any Thai university.
+
+Run:  streamlit run app_v3.py
+AI import: upload the curriculum PDF, type faculty + major, and Gemini lists that major's courses.
+"""
+import json
+import os
+from datetime import time
+
 import pandas as pd
+import streamlit as st
 
-# ---------------------------------
-# 1. ระบบจัดการภาษา (Translation Dictionary)
-# ---------------------------------
-translations = {
-    'th': {
-        'app_title': '🌍 ระบบจัดตารางเรียนอิสระ',
-        'sidebar_title': '👤 โปรไฟล์นักศึกษา',
-        'welcome': '👋 ยินดีต้อนรับ! เริ่มต้นด้วยการสร้างโปรไฟล์ด้านล่างเลยครับ',
-        'select_profile': 'เลือกโปรไฟล์เพื่อใช้งาน:',
-        'no_pic': '📸 ยังไม่มีรูปโปรไฟล์',
-        'faculty': 'คณะ',
-        'major': 'สาขา',
-        'year': 'ชั้นปี',
-        'goal_credits': 'เป้าหมาย:',
-        'upload_pic': '🖼️ อัปโหลด/เปลี่ยนรูปโปรไฟล์',
-        'choose_pic': 'เลือกรูปภาพ (PNG, JPG, JPEG)',
-        'save_pic': '💾 บันทึกรูปโปรไฟล์',
-        'pic_success': 'อัปเดตรูปโปรไฟล์สำเร็จ!',
-        'edit_goal': '🎯 ตั้งค่าเป้าหมายหน่วยกิต',
-        'target_input': 'หน่วยกิตเป้าหมาย (Goal):',
-        'save_goal': '💾 บันทึกเป้าหมาย',
-        'goal_success': 'อัปเดตเป้าหมายหน่วยกิตเรียบร้อย!',
-        'create_profile': '➕ สร้างโปรไฟล์ใหม่ (พิมพ์อิสระ)',
-        'profile_name': 'ชื่อโปรไฟล์/ชื่อนักศึกษา:',
-        'faculty_input': 'คณะ (เช่น วิทยาศาสตร์, บริหาร):',
-        'major_input': 'สาขาวิชา:',
-        'year_input': 'ชั้นปี (เช่น ปี 1, ปี 3):',
-        'save_profile': 'บันทึกโปรไฟล์',
-        'create_success': 'สร้างโปรไฟล์ {} สำเร็จ!',
-        'create_error': 'ชื่อโปรไฟล์นี้มีในระบบแล้วจ้า',
-        'del_profile_menu': '⚙️ ลบโปรไฟล์ปัจจุบัน',
-        'del_warning': '⚠️ **ลบโปรไฟล์ถาวร**',
-        'btn_delete': '🗑️ ลบโปรไฟล์นี้',
-        'del_success': 'ลบข้อมูลทั้งหมดเรียบร้อย!',
-        'plan_title': '🎓 แผนการเรียนของ:',
-        'tab1': '📝 เพิ่มรายวิชา',
-        'tab2': '✏️ แก้ไข/ลบข้อมูล',
-        'tab3': '🗓️ สรุปตารางเรียน',
-        'add_header': '📌 กรอกข้อมูลรายวิชาที่ต้องการเรียน',
-        'add_caption': 'สามารถพิมพ์รหัสวิชา ชื่อวิชา และรายละเอียดต่างๆ ได้อย่างอิสระ',
-        'c_code': 'รหัสวิชา:',
-        'c_name': 'ชื่อวิชา:',
-        'c_credits': 'หน่วยกิต:',
-        'c_category': 'หมวดหมู่ (เช่น แกน, เลือก):',
-        'c_term': 'เทอม (เช่น 1, 2, Summer):',
-        'c_year': 'ปีการศึกษา:',
-        'c_status': 'สถานะ:',
-        'stat_options': ["กำลังเรียน", "เรียนแล้ว", "แผนในอนาคต"],
-        'c_grade': 'เกรด (ถ้ามี):',
-        'c_day': 'วันเรียน:',
-        'day_options': ["-", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"],
-        'c_start': 'เวลาเริ่ม',
-        'c_end': 'เวลาเลิก',
-        'c_sec': 'เซคชั่น:',
-        'c_bldg': 'ตึก/ห้องเรียน:',
-        'btn_save_course': '✅ บันทึกรายวิชาลงแผน',
-        'err_course': 'กรุณากรอกรหัสวิชาและชื่อวิชาให้ครบถ้วน',
-        'succ_course': 'บันทึกวิชา {} สำเร็จ!',
-        'filter_cat': '🔍 กรองตามหมวดหมู่:',
-        'filter_term2': '🔍 กรองตามเทอม/ปีการศึกษา:',
-        'edit_header': '🛠️ แก้ไขและลบข้อมูลแบบตาราง (Excel Style)',
-        'edit_desc': '''
-        * **วิธีแก้ไข:** ดับเบิ้ลคลิกที่ช่องใดก็ได้ในตารางเพื่อพิมพ์แก้ข้อมูลได้เลย
-        * **วิธีเพิ่ม:** เลื่อนไปแถวล่างสุดเพื่อพิมพ์แถวใหม่
-        * **วิธีลบ:** คลิกเลือกแถว (คลิกที่กล่องด้านซ้ายสุด) แล้วกดไอคอน **ถังขยะ** มุมขวาบนของตาราง
-        * ⚠️ แก้ไขเสร็จแล้ว **อย่าลืมกดปุ่มบันทึกด้านล่าง**
-        ''',
-        'btn_save_edit': '💾 บันทึกการเปลี่ยนแปลงที่แสดงอยู่',
-        'succ_edit': 'บันทึกการแก้ไขตารางเรียบร้อยแล้ว!',
-        'no_course_data': 'ยังไม่มีข้อมูลรายวิชาในระบบ หรือไม่มีข้อมูลตรงกับฟิลเตอร์',
-        'sum_header': '🗓️ ภาพรวมแผนการเรียนและตารางเรียน',
-        'progress_text': 'ความคืบหน้า: เก็บไปแล้ว {} / {} นก. ({}%)',
-        'total_c': '📚 หน่วยกิตในแผนทั้งหมด',
-        'pass_c': '✅ หน่วยกิตที่ผ่านแล้ว',
-        'filter_term': 'เลือกดูตารางเรียนตามเทอม/ปีการศึกษา:',
-        'no_sched_data': 'ไม่มีวิชาที่มีการระบุวัน-เวลาเรียนเพื่อแสดงในตาราง',
-        'no_data': 'ยังไม่มีข้อมูล',
-        'welcome_main': 'ยินดีต้อนรับสู่ระบบจัดตารางเรียนอิสระ 🌍',
-        'welcome_sub': '👈 กรุณาสร้างโปรไฟล์นักศึกษาใหม่ที่เมนูด้านซ้ายเพื่อเริ่มต้นใช้งานครับ'
-    },
-    'en': {
-        'app_title': '🌍 Universal Study Planner',
-        'sidebar_title': '👤 Student Profile',
-        'welcome': '👋 Welcome! Start by creating a profile below.',
-        'select_profile': 'Select profile to use:',
-        'no_pic': '📸 No profile picture',
-        'faculty': 'Faculty',
-        'major': 'Major',
-        'year': 'Year',
-        'goal_credits': 'Goal:',
-        'upload_pic': '🖼️ Upload/Change Picture',
-        'choose_pic': 'Choose an image (PNG, JPG, JPEG)',
-        'save_pic': '💾 Save Picture',
-        'pic_success': 'Profile picture updated successfully!',
-        'edit_goal': '🎯 Set Target Credits',
-        'target_input': 'Target Credits (Goal):',
-        'save_goal': '💾 Save Goal',
-        'goal_success': 'Target credits updated successfully!',
-        'create_profile': '➕ Create New Profile',
-        'profile_name': 'Profile / Student Name:',
-        'faculty_input': 'Faculty (e.g. Science, Business):',
-        'major_input': 'Major:',
-        'year_input': 'Year (e.g. 1st Year, 3rd Year):',
-        'save_profile': 'Save Profile',
-        'create_success': 'Profile {} created successfully!',
-        'create_error': 'This profile name already exists.',
-        'del_profile_menu': '⚙️ Delete Current Profile',
-        'del_warning': '⚠️ **Permanent Deletion**',
-        'btn_delete': '🗑️ Delete this profile',
-        'del_success': 'All data deleted successfully!',
-        'plan_title': '🎓 Study Plan for:',
-        'tab1': '📝 Add Course',
-        'tab2': '✏️ Edit/Delete Data',
-        'tab3': '🗓️ Schedule & Summary',
-        'add_header': '📌 Enter Course Details',
-        'add_caption': 'You can freely type course codes, names, and details.',
-        'c_code': 'Course Code:',
-        'c_name': 'Course Name:',
-        'c_credits': 'Credits:',
-        'c_category': 'Category (e.g. Core, Elective):',
-        'c_term': 'Term (e.g. 1, 2, Summer):',
-        'c_year': 'Academic Year:',
-        'c_status': 'Status:',
-        'stat_options': ["Studying", "Passed", "Planned"],
-        'c_grade': 'Grade (if any):',
-        'c_day': 'Day:',
-        'day_options': ["-", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
-        'c_start': 'Start Time',
-        'c_end': 'End Time',
-        'c_sec': 'Section:',
-        'c_bldg': 'Building/Room:',
-        'btn_save_course': '✅ Save Course to Plan',
-        'err_course': 'Please enter both Course Code and Course Name.',
-        'succ_course': 'Course {} saved successfully!',
-        'filter_cat': '🔍 Filter by Category:',
-        'filter_term2': '🔍 Filter by Term/Year:',
-        'edit_header': '🛠️ Edit and Delete Data (Excel Style)',
-        'edit_desc': '''
-        * **To Edit:** Double-click any cell in the table to modify.
-        * **To Add:** Scroll to the bottom to type in a new row.
-        * **To Delete:** Select a row (checkbox on the left) and click the **Trash** icon at the top right.
-        * ⚠️ **Do not forget to click the Save button below after editing!**
-        ''',
-        'btn_save_edit': '💾 Save Visible Changes',
-        'succ_edit': 'Table changes saved successfully!',
-        'no_course_data': 'No course data found matching the filters.',
-        'sum_header': '🗓️ Overview & Schedule',
-        'progress_text': 'Progress: Earned {} / {} Credits ({}%)',
-        'total_c': '📚 Total Planned Credits',
-        'pass_c': '✅ Total Passed Credits',
-        'filter_term': 'Filter schedule by Term/Academic Year:',
-        'no_sched_data': 'No courses with specified day/time to display.',
-        'no_data': 'No data available.',
-        'welcome_main': 'Welcome to Universal Study Planner 🌍',
-        'welcome_sub': '👈 Please create a student profile on the left menu to get started.'
-    }
-}
+from planner import db
+from planner.ai_import import DEFAULT_MODEL, ImportError_, extract_courses
+from planner.timetable import grid
 
-col_mapping = {
-    'th': {
-        'plan_id': 'plan_id', 'category': 'หมวดหมู่', 'course_code': 'รหัสวิชา', 'course_name': 'ชื่อวิชา',
-        'credits': 'หน่วยกิต', 'term': 'เทอม', 'academic_year': 'ปีการศึกษา',
-        'status': 'สถานะ', 'grade': 'เกรด', 'day_of_week': 'วัน',
-        'start_time': 'เวลาเริ่ม', 'end_time': 'เวลาเลิก', 'section': 'เซคชั่น', 'building': 'ตึก/ห้องเรียน'
-    },
-    'en': {
-        'plan_id': 'plan_id', 'category': 'Category', 'course_code': 'Course Code', 'course_name': 'Course Name',
-        'credits': 'Credits', 'term': 'Term', 'academic_year': 'Academic Year',
-        'status': 'Status', 'grade': 'Grade', 'day_of_week': 'Day',
-        'start_time': 'Start Time', 'end_time': 'End Time', 'section': 'Section', 'building': 'Building/Room'
-    }
-}
+st.set_page_config(page_title="Universal Study Planner", page_icon="🎓", layout="wide")
+db.init()
 
-# ---------------------------------
-# 2. ฟังก์ชัน Pop-up แจ้งเตือน (แยกภาษา)
-# ---------------------------------
-@st.dialog("✨ แจ้งเตือน")
-def _show_success_popup_th(msg):
-    st.success(msg)
-    if st.button("ตกลง", use_container_width=True):
-        st.rerun()
+# ------------------------------------------------------------------ language
+if "lang" not in st.session_state:
+    st.session_state.lang = "th"
 
-@st.dialog("✨ Notification")
-def _show_success_popup_en(msg):
-    st.success(msg)
-    if st.button("OK", use_container_width=True):
-        st.rerun()
 
-def show_success_popup(msg, lang):
-    if lang == 'th':
-        _show_success_popup_th(msg)
-    else:
-        _show_success_popup_en(msg)
+def L(th, en):
+    return th if st.session_state.lang == "th" else en
 
-# ---------------------------------
-# 3. ฟังก์ชันจัดการฐานข้อมูล
-# ---------------------------------
-DB_FILE = 'study_planner_v3.db'
 
-def get_db_connection():
-    return sqlite3.connect(DB_FILE, check_same_thread=False)
+STATUS_LABEL = {"th": {"passed": "✅ เรียนแล้ว", "studying": "📖 กำลังเรียน", "planned": "🗓️ วางแผน"},
+                "en": {"passed": "✅ Passed", "studying": "📖 Studying", "planned": "🗓️ Planned"}}
+DAY_LABEL = {"th": dict(zip(db.DAYS, ["จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์", "อาทิตย์"])),
+             "en": dict(zip(db.DAYS, ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]))}
+TERM_LABEL = {"th": {"1": "เทอม 1", "2": "เทอม 2", "S": "ซัมเมอร์"}, "en": {"1": "Term 1", "2": "Term 2", "S": "Summer"}}
 
-def init_db():
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute('''CREATE TABLE IF NOT EXISTS profiles (student_name TEXT PRIMARY KEY, faculty TEXT, major TEXT, student_year TEXT)''')
-    c.execute('''CREATE TABLE IF NOT EXISTS study_plans (
-                    plan_id INTEGER PRIMARY KEY AUTOINCREMENT, student_name TEXT, course_code TEXT, course_name TEXT,
-                    credits INTEGER, category TEXT, term TEXT, academic_year TEXT, status TEXT, grade TEXT,
-                    day_of_week TEXT, start_time TEXT, end_time TEXT, section TEXT, building TEXT)''')
-    
-    c.execute("PRAGMA table_info(profiles)")
-    profile_cols = [col[1] for col in c.fetchall()]
-    if 'profile_pic' not in profile_cols: c.execute("ALTER TABLE profiles ADD COLUMN profile_pic BLOB")
-    if 'target_credits' not in profile_cols: c.execute("ALTER TABLE profiles ADD COLUMN target_credits INTEGER DEFAULT 135")
-    
-    conn.commit()
-    conn.close()
 
-def add_profile(name, faculty, major, year, target_credits):
-    conn = get_db_connection()
-    c = conn.cursor()
+def status_label(code):
+    return STATUS_LABEL[st.session_state.lang].get(code, code)
+
+
+def day_label(code):
+    return DAY_LABEL[st.session_state.lang].get(code, code)
+
+
+def gemini_key():
+    """The app's built-in key (Streamlit secrets or env) unless the student typed their own."""
+    own = st.session_state.get("own_key", "").strip()
+    if own:
+        return own, "own"
     try:
-        c.execute('INSERT INTO profiles (student_name, faculty, major, student_year, target_credits) VALUES (?, ?, ?, ?, ?)', 
-                  (name, faculty, major, year, target_credits))
-        conn.commit()
-        success = True
-    except sqlite3.IntegrityError:
-        success = False
-    conn.close()
-    return success
+        key = st.secrets.get("GEMINI_API_KEY", "")
+    except Exception:                               # no secrets.toml
+        key = ""
+    key = key or os.environ.get("GEMINI_API_KEY", "")
+    return key, ("app" if key else "none")
 
-def update_profile_pic(name, pic_bytes):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute('UPDATE profiles SET profile_pic = ? WHERE student_name = ?', (pic_bytes, name))
-    conn.commit()
-    conn.close()
 
-def update_profile_goal(name, target_credits):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute('UPDATE profiles SET target_credits = ? WHERE student_name = ?', (target_credits, name))
-    conn.commit()
-    conn.close()
+# ------------------------------------------------------------------ sidebar
+with st.sidebar:
+    lang = st.segmented_control("Language", ["th", "en"], default=st.session_state.lang, key="lang_pick",
+                                format_func={"th": "🇹🇭 ไทย", "en": "🇬🇧 English"}.get, label_visibility="collapsed")
+    if lang and lang != st.session_state.lang:
+        st.session_state.lang = lang
+        st.rerun()
 
-def delete_profile(name):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute('DELETE FROM profiles WHERE student_name = ?', (name,))
-    c.execute('DELETE FROM study_plans WHERE student_name = ?', (name,))
-    conn.commit()
-    conn.close()
+    st.title("🎓 Study Planner")
+    profiles = db.profiles()
+    names = [p["student_name"] for p in profiles]
+    if "_goto" in st.session_state:
+        st.session_state["profile"] = st.session_state.pop("_goto")
+    if st.session_state.get("profile") not in names:
+        st.session_state.pop("profile", None)
+    student = st.selectbox(L("โปรไฟล์", "Profile"), names, key="profile") if names else None
 
-def get_all_profiles():
-    conn = get_db_connection()
-    df = pd.read_sql_query('SELECT * FROM profiles', conn)
-    conn.close()
-    return df
+    with st.expander(L("➕ สร้างโปรไฟล์ใหม่", "➕ New profile"), expanded=not names):
+        with st.form("new_profile", clear_on_submit=True, border=False):
+            n_name = st.text_input(L("ชื่อ", "Name"))
+            n_uni = st.text_input(L("มหาวิทยาลัย", "University"))
+            n_fac = st.text_input(L("คณะ", "Faculty"))
+            n_major = st.text_input(L("สาขาวิชา", "Major"))
+            c1, c2 = st.columns(2)
+            n_entry = c1.number_input(L("ปีที่เข้า (พ.ศ.)", "Entry year (B.E.)"), 2550, 2600, db.this_year_be())
+            n_target = c2.number_input(L("หน่วยกิตที่ต้องเรียน", "Credits to graduate"), 1, 300, 130)
+            if st.form_submit_button(L("สร้างโปรไฟล์", "Create profile"), type="primary", width="stretch"):
+                if not n_name.strip():
+                    st.error(L("กรุณาใส่ชื่อ", "Please enter a name"))
+                elif db.add_profile(n_name.strip(), n_uni.strip(), n_fac.strip(), n_major.strip(),
+                                    db.this_year_be() - int(n_entry) + 1, n_entry, n_target):
+                    st.session_state["_goto"] = n_name.strip()
+                    st.rerun()
+                else:
+                    st.error(L("ชื่อนี้มีอยู่แล้ว", "That name already exists"))
 
-def add_to_plan(student, code, name, credits, category, term, year, status, grade, day, start_t, end_t, section, building):
-    conn = get_db_connection()
-    c = conn.cursor()
-    c.execute('''INSERT INTO study_plans 
-        (student_name, course_code, course_name, credits, category, term, academic_year, status, grade, day_of_week, start_time, end_time, section, building)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', 
-        (student, code, name, credits, category, term, year, status, grade, day, start_t, end_t, section, building))
-    conn.commit()
-    conn.close()
+    with st.expander(L("📂 เปิดไฟล์แผนที่บันทึกไว้", "📂 Open a saved plan"), expanded=db.ON_CLOUD and not names):
+        up = st.file_uploader(L("ไฟล์ .json จากแอปนี้", ".json file from this app"), type=["json"], key="restore")
+        if up is not None and st.button(L("เปิดแผนนี้", "Open this plan"), width="stretch"):
+            try:
+                st.session_state["_goto"] = db.import_profile(up.getvalue())
+                st.rerun()
+            except (ValueError, KeyError, json.JSONDecodeError) as err:
+                st.error(L("เปิดไฟล์ไม่ได้: ", "Could not open the file: ") + str(err))
 
-def get_student_plan(student, lang):
-    conn = get_db_connection()
-    query = '''SELECT plan_id, category, course_code, course_name, credits, term, academic_year, status, grade,
-               day_of_week, start_time, end_time, section, building FROM study_plans WHERE student_name = ?'''
-    df = pd.read_sql_query(query, conn, params=(student,))
-    conn.close()
-    return df.rename(columns=col_mapping[lang])
+    if student:
+        st.download_button(L("💾 ดาวน์โหลดแผน (.json)", "💾 Download plan (.json)"), db.export_profile(student),
+                           file_name=f"study-plan-{student}.json", mime="application/json", type="primary",
+                           width="stretch")
+    if not db.ON_CLOUD and not os.environ.get("PLANNER_DB"):
+        st.caption(L("📁 ข้อมูลบันทึกอัตโนมัติที่", "📁 Saved automatically to"))
+        st.code(str(db.LOCAL_DB), language=None, wrap_lines=True)
+        if os.name == "nt" and st.button(L("เปิดโฟลเดอร์ข้อมูล", "Open data folder"), width="stretch"):
+            os.startfile(db.LOCAL_DB.parent)
+    if db.ON_CLOUD:
+        st.caption(L("🔒 ข้อมูลของคุณแยกจากคนอื่น และอยู่แค่ในแท็บนี้ ดาวน์โหลดแผนเก็บไว้ แล้วเปิดไฟล์ได้ครั้งหน้า",
+                     "🔒 Your data is private to this tab. Download the plan to keep it and open it next time."))
 
-def save_edited_plan(student_name, orig_df, edited_df, lang):
-    conn = get_db_connection()
-    c = conn.cursor()
-    
-    inv_map = {v: k for k, v in col_mapping[lang].items()}
-    orig_db = orig_df.rename(columns=inv_map)
-    edit_db = edited_df.rename(columns=inv_map)
-    
-    orig_ids = set(orig_db['plan_id'].dropna().tolist())
-    edit_ids = set(edit_db['plan_id'].dropna().tolist())
-    deleted_ids = orig_ids - edit_ids
-    
-    for pid in deleted_ids:
-        c.execute('DELETE FROM study_plans WHERE plan_id = ? AND student_name = ?', (pid, student_name))
-        
-    for _, row in edit_db.iterrows():
-        pid = row.get('plan_id')
-        if pd.notna(pid) and pid != "":
-            c.execute('''UPDATE study_plans SET 
-                course_code=?, course_name=?, credits=?, category=?, term=?, academic_year=?, 
-                status=?, grade=?, day_of_week=?, start_time=?, end_time=?, section=?, building=?
-                WHERE plan_id=? AND student_name=?''', 
-                (str(row.get('course_code', '')), str(row.get('course_name', '')), int(row.get('credits', 3)), 
-                 str(row.get('category', '')), str(row.get('term', '')), str(row.get('academic_year', '')), 
-                 str(row.get('status', '')), str(row.get('grade', '')), str(row.get('day_of_week', '')), 
-                 str(row.get('start_time', '')), str(row.get('end_time', '')), str(row.get('section', '')), 
-                 str(row.get('building', '')), pid, student_name))
-        else:
-            c.execute('''INSERT INTO study_plans 
-                (student_name, course_code, course_name, credits, category, term, academic_year, status, grade, day_of_week, start_time, end_time, section, building) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''', 
-                (student_name, str(row.get('course_code', '')), str(row.get('course_name', '')), int(row.get('credits', 3)), 
-                 str(row.get('category', '')), str(row.get('term', '')), str(row.get('academic_year', '')), str(row.get('status', '')), 
-                 str(row.get('grade', '')), str(row.get('day_of_week', '')), str(row.get('start_time', '')), 
-                 str(row.get('end_time', '')), str(row.get('section', '')), str(row.get('building', ''))))
-    
-    conn.commit()
-    conn.close()
+if not student:
+    st.title(L("🎓 วางแผนการเรียนได้ทุกมหาวิทยาลัย", "🎓 Plan your degree, any Thai university"))
+    st.markdown(L("เริ่มได้ใน 3 ขั้นตอน", "Get started in 3 steps"))
+    cols = st.columns(3)
+    for col, (icon, th, en) in zip(cols, [
+            ("👤", "**สร้างโปรไฟล์** ที่แถบด้านซ้าย ใส่คณะและสาขา",
+             "**Create a profile** in the sidebar with your faculty and major"),
+            ("🤖", "**อัปโหลด PDF หลักสูตร** แล้วให้ AI ดึงรายวิชาของสาขาให้อัตโนมัติ",
+             "**Upload the curriculum PDF** and let AI pull your major's courses"),
+            ("🗓️", "**ใส่เกรดและเวลาเรียน** ดู GPAX หน่วยกิตที่เหลือ และตารางเรียนรายสัปดาห์",
+             "**Add grades and class times** to see GPAX, credits left and a weekly timetable")]):
+        with col.container(border=True):
+            st.markdown(f"### {icon}")
+            st.markdown(L(th, en))
+    st.stop()
 
-# ---------------------------------
-# 4. ส่วน UI Streamlit
-# ---------------------------------
-st.set_page_config(page_title="Universal Study Planner", page_icon="🌍", layout="wide")
-init_db()
+prof = next(p for p in profiles if p["student_name"] == student)
+entry_year = int(prof.get("entry_year") or db.this_year_be())
 
-if 'lang' not in st.session_state: st.session_state.lang = 'th'
+with st.sidebar:
+    with st.expander(L("⚙️ ตั้งค่าโปรไฟล์", "⚙️ Profile settings")):
+        with st.form("edit_profile", border=False):
+            e_uni = st.text_input(L("มหาวิทยาลัย", "University"), prof.get("university") or "")
+            e_fac = st.text_input(L("คณะ", "Faculty"), prof.get("faculty") or "")
+            e_major = st.text_input(L("สาขาวิชา", "Major"), prof.get("major") or "")
+            c1, c2 = st.columns(2)
+            e_entry = c1.number_input(L("ปีที่เข้า (พ.ศ.)", "Entry year (B.E.)"), 2550, 2600, entry_year)
+            e_target = c2.number_input(L("หน่วยกิตที่ต้องเรียน", "Credits to graduate"), 1, 300,
+                                       int(prof.get("target_credits") or 130))
+            pic = st.file_uploader(L("รูปโปรไฟล์", "Profile picture"), type=["png", "jpg", "jpeg"])
+            if st.form_submit_button(L("บันทึก", "Save"), width="stretch"):
+                fields = dict(university=e_uni.strip(), faculty=e_fac.strip(), major=e_major.strip(),
+                              entry_year=int(e_entry), target_credits=int(e_target),
+                              student_year=str(db.this_year_be() - int(e_entry) + 1))
+                if pic is not None:
+                    fields["profile_pic"] = pic.getvalue()
+                db.update_profile(student, **fields)
+                st.rerun()
+        sure = st.checkbox(L("ยืนยันลบโปรไฟล์นี้และข้อมูลทั้งหมด", "Yes, delete this profile and all its data"))
+        if st.button(L("🗑️ ลบโปรไฟล์", "🗑️ Delete profile"), disabled=not sure, width="stretch"):
+            db.delete_profile(student)
+            st.rerun()
 
-lang_col1, lang_col2 = st.sidebar.columns(2)
-if lang_col1.button("🇹🇭 ไทย", use_container_width=True): st.session_state.lang = 'th'
-if lang_col2.button("🇬🇧 EN", use_container_width=True): st.session_state.lang = 'en'
-st.sidebar.divider()
+# ------------------------------------------------------------------ header + metrics
+df = db.plan(student)
+target = int(prof.get("target_credits") or 130)
+passed_cr = int(df.loc[df["status"] == "passed", "credits"].sum())
+studying_cr = int(df.loc[df["status"] == "studying", "credits"].sum())
+planned_cr = int(df["credits"].sum())
+gpax, gpax_cr = db.gpax(df)
 
-t = translations[st.session_state.lang]
-t_cols = col_mapping[st.session_state.lang]
+head = st.container(horizontal=True, vertical_alignment="center")
+if prof.get("profile_pic"):
+    head.image(prof["profile_pic"], width=72)
+with head.container(gap=None):
+    st.title(student)
+    since = L(f"เข้าปี {entry_year}", f"entered {entry_year}")
+    sub = " · ".join(x for x in [prof.get("major"), prof.get("faculty"), prof.get("university")] if x)
+    st.caption(f"{sub} · {since}" if sub else since)
 
-# ---------------- Sidebar ----------------
-st.sidebar.title(t['sidebar_title'])
-profiles_df = get_all_profiles()
-profile_list = profiles_df['student_name'].tolist()
-selected_profile = None
+with st.container(horizontal=True):
+    st.metric(L("หน่วยกิตที่ผ่าน", "Credits passed"), f"{passed_cr} / {target}", border=True)
+    st.metric("GPAX", f"{gpax:.2f}" if gpax_cr else "–", border=True,
+              help=L(f"คิดจาก {gpax_cr} หน่วยกิตที่มีเกรด A–F", f"From {gpax_cr} credits graded A–F"))
+    st.metric(L("กำลังเรียน", "Studying now"), f"{studying_cr} " + L("นก.", "cr"), border=True)
+    st.metric(L("ทั้งแผน", "Whole plan"), f"{planned_cr} / {target}", border=True,
+              delta=(L(f"ขาดอีก {target - planned_cr}", f"{target - planned_cr} short") if planned_cr < target else None),
+              delta_color="off", delta_arrow="off")
+st.progress(min(passed_cr / target, 1.0) if target else 0.0,
+            text=L(f"เรียนจบไปแล้ว {passed_cr / target:.0%}", f"{passed_cr / target:.0%} of the degree done") if target else "")
 
-if not profile_list:
-    st.sidebar.info(t['welcome'])
-else:
-    selected_profile = st.sidebar.selectbox(t['select_profile'], profile_list)
-    profile_data = profiles_df[profiles_df['student_name'] == selected_profile].iloc[0]
-    st.sidebar.divider()
-    
-    pic_bytes = profile_data.get('profile_pic')
-    if pd.notna(pic_bytes) and pic_bytes is not None:
-        st.sidebar.image(pic_bytes, use_column_width=True)
+tab_plan, tab_ai, tab_time, tab_add = st.tabs([
+    L("📋 แผนการเรียน", "📋 Study plan"), L("🤖 ดึงวิชาจาก PDF (AI)", "🤖 Import from PDF (AI)"),
+    L("🗓️ ตารางเรียน", "🗓️ Timetable"), L("➕ เพิ่มวิชาเอง", "➕ Add a course")])
+
+# ------------------------------------------------------------------ tab: plan
+with tab_plan:
+    if df.empty:
+        st.info(L("ยังไม่มีวิชาในแผน ไปที่แท็บ **🤖 ดึงวิชาจาก PDF** เพื่อให้ AI ใส่ให้ หรือ **➕ เพิ่มวิชาเอง**",
+                  "No courses yet. Use **🤖 Import from PDF** to let AI fill them in, or **➕ Add a course**."))
     else:
-        st.sidebar.info(t['no_pic'])
-        
-    st.sidebar.markdown(f"**{t['faculty']}:** {profile_data['faculty']}")
-    st.sidebar.markdown(f"**{t['major']}:** {profile_data['major']}")
-    st.sidebar.markdown(f"**{t['year']}:** {profile_data['student_year']}")
-    st.sidebar.markdown(f"**{t['goal_credits']}** {profile_data.get('target_credits', 135)} นก.")
+        st.caption(L("แก้ได้ในตารางเลย (สถานะ เกรด เทอม ฯลฯ) ลบแถวได้โดยเลือกแถวแล้วกดถังขยะ เสร็จแล้วกด **บันทึก**",
+                     "Edit straight in the table (status, grade, term…). Select rows and use the bin to delete. "
+                     "Press **Save** when done."))
+        show = st.pills(L("แสดง", "Show"), db.STATUSES, selection_mode="multi", default=db.STATUSES,
+                        format_func=status_label, key="plan_filter")
+        view = df[df["status"].isin(show or db.STATUSES)]
+        years = sorted({y for y in df["academic_year"] if y} | {str(y) for y in range(entry_year, entry_year + 6)})
+        edited = st.data_editor(
+            view, key=f"editor_{student}", num_rows="dynamic", hide_index=True, width="stretch", height=460,
+            column_order=["course_code", "course_name", "credits", "category", "academic_year", "term", "status",
+                          "grade", "day_of_week", "start_time", "end_time", "section", "building"],
+            column_config={
+                "plan_id": None,
+                "course_code": st.column_config.TextColumn(L("รหัสวิชา", "Code"), required=True, width="small"),
+                "course_name": st.column_config.TextColumn(L("ชื่อวิชา", "Course"), width="large"),
+                "credits": st.column_config.NumberColumn(L("นก.", "Cr"), min_value=0, max_value=12, width="small"),
+                "category": st.column_config.TextColumn(L("หมวด", "Group")),
+                "academic_year": st.column_config.SelectboxColumn(L("ปีการศึกษา", "Year"), options=years + [""]),
+                "term": st.column_config.SelectboxColumn(L("เทอม", "Term"), options=db.TERMS + [""], width="small"),
+                "status": st.column_config.SelectboxColumn(L("สถานะ", "Status"), options=db.STATUSES,
+                                                           format_func=status_label, required=True,
+                                                           default="planned"),
+                "grade": st.column_config.SelectboxColumn(L("เกรด", "Grade"), options=db.GRADES, width="small", default="-"),
+                "day_of_week": st.column_config.SelectboxColumn(L("วัน", "Day"), options=db.DAYS + [""],
+                                                                format_func=lambda d: day_label(d) if d else ""),
+                "start_time": st.column_config.TextColumn(L("เริ่ม", "Start"), width="small"),
+                "end_time": st.column_config.TextColumn(L("เลิก", "End"), width="small"),
+                "section": st.column_config.TextColumn("Sec", width="small"),
+                "building": st.column_config.TextColumn(L("ห้อง", "Room")),
+            })
+        if st.button(L("💾 บันทึกการแก้ไข", "💾 Save changes"), type="primary"):
+            db.save_plan(student, view, edited.assign(status=edited["status"].fillna("planned")))
+            st.toast(L("บันทึกแล้ว", "Saved"), icon="✅")
+            st.rerun()
 
-st.sidebar.divider()
+        per = df[df["academic_year"] != ""].copy()
+        if not per.empty:
+            st.subheader(L("หน่วยกิตต่อเทอม", "Credits per term"))
+            per["term_label"] = per["academic_year"] + "/" + per["term"].replace("", "?")
+            chart = per.pivot_table(index="term_label", columns="status", values="credits", aggfunc="sum").fillna(0)
+            chart.columns = [status_label(c) for c in chart.columns]
+            st.bar_chart(chart, stack=True, height=260, x_label="", y_label=L("หน่วยกิต", "Credits"))
 
-if selected_profile:
-    with st.sidebar.expander(t['edit_goal']):
-        new_goal = st.number_input(t['target_input'], min_value=1, value=int(profile_data.get('target_credits', 135)))
-        if st.button(t['save_goal'], use_container_width=True):
-            update_profile_goal(selected_profile, new_goal)
-            show_success_popup(t['goal_success'], st.session_state.lang)
-
-    with st.sidebar.expander(t['upload_pic']):
-        uploaded_file = st.file_uploader(t['choose_pic'], type=['png', 'jpg', 'jpeg'])
-        if uploaded_file is not None:
-            if st.button(t['save_pic'], use_container_width=True):
-                update_profile_pic(selected_profile, uploaded_file.read())
-                show_success_popup(t['pic_success'], st.session_state.lang)
-
-with st.sidebar.expander(t['create_profile']):
-    with st.form("new_profile_form"):
-        new_name = st.text_input(t['profile_name'])
-        new_faculty = st.text_input(t['faculty_input'])
-        new_major = st.text_input(t['major_input'])
-        new_year = st.text_input(t['year_input'])
-        new_target = st.number_input(t['target_input'], min_value=1, value=135)
-        
-        if st.form_submit_button(t['save_profile']):
-            if new_name.strip() != "":
-                if add_profile(new_name.strip(), new_faculty, new_major, new_year, new_target):
-                    show_success_popup(t['create_success'].format(new_name), st.session_state.lang)
-                else:
-                    st.error(t['create_error'])
-
-if selected_profile:
-    with st.sidebar.expander(t['del_profile_menu']):
-        st.markdown(t['del_warning'])
-        if st.button(t['btn_delete'], use_container_width=True, type="primary"):
-            delete_profile(selected_profile)
-            show_success_popup(t['del_success'], st.session_state.lang)
-
-# ---------------- Main UI ----------------
-if selected_profile:
-    st.title(f"{t['plan_title']} {selected_profile}")
-
-    tab1, tab2, tab3 = st.tabs([t['tab1'], t['tab2'], t['tab3']])
-
-    # ----- TAB 1: เพิ่มรายวิชา -----
-    with tab1:
-        st.subheader(t['add_header'])
-        st.caption(t['add_caption'])
-        
-        with st.container(border=True):
-            col1, col2, col3, col4 = st.columns([1, 2, 1, 1])
-            with col1: course_code = st.text_input(t['c_code'])
-            with col2: course_name = st.text_input(t['c_name'])
-            with col3: credits = st.number_input(t['c_credits'], min_value=0, max_value=12, value=3)
-            with col4: category = st.text_input(t['c_category'], value="Core")
-            st.divider()
-            
-            c_term, c_year, c_stat, c_grade = st.columns(4)
-            with c_term: term = st.text_input(t['c_term'], value="1")
-            with c_year: year = st.text_input(t['c_year'], value="2569")
-            with c_stat: status = st.selectbox(t['c_status'], t['stat_options'])
-            with c_grade: grade = st.selectbox(t['c_grade'], ["-", "A", "B+", "B", "C+", "C", "D+", "D", "F", "W", "S", "U"])
-            st.divider()
-            
-            st.markdown(f"🕒 **{t['c_day']}**")
-            t1, t2, t3, t4, t5 = st.columns(5)
-            with t1: day = st.selectbox(t['c_day'], t['day_options'])
-            with t2: start_t = st.time_input(t['c_start'], value=None)
-            with t3: end_t = st.time_input(t['c_end'], value=None)
-            with t4: section = st.text_input(t['c_sec'], value="-")
-            with t5: building = st.text_input(t['c_bldg'], value="-")
-            
-            st.write("")
-            if st.button(t['btn_save_course'], type="primary", use_container_width=True):
-                if course_code == "" or course_name == "":
-                    st.error(t['err_course'])
-                else:
-                    s_time = start_t.strftime("%H:%M") if start_t else "-"
-                    e_time = end_t.strftime("%H:%M") if end_t else "-"
-                    add_to_plan(selected_profile, course_code, course_name, credits, category, term, year, status, grade, day, s_time, e_time, section, building)
-                    show_success_popup(t['succ_course'].format(course_code), st.session_state.lang)
-
-    # ----- TAB 2: แก้ไข/ลบข้อมูล + กรอง (แก้บั๊ก Key ซ้ำแล้ว) -----
-    with tab2:
-        st.subheader(t['edit_header'])
-        st.markdown(t['edit_desc'])
-        
-        plan_df = get_student_plan(selected_profile, st.session_state.lang)
-        if not plan_df.empty:
-            c_cat = t_cols['category']
-            c_term = t_cols['term']
-            c_year = t_cols['academic_year']
-            
-            plan_df['term_year'] = plan_df[c_term] + "/" + plan_df[c_year]
-            
-            f1, f2 = st.columns(2)
-            with f1: sel_cat = st.multiselect(t['filter_cat'], plan_df[c_cat].unique(), default=plan_df[c_cat].unique(), key="tab2_cat")
-            with f2: sel_term = st.multiselect(t['filter_term2'], plan_df['term_year'].unique(), default=plan_df['term_year'].unique(), key="tab2_term")
-            
-            filtered_df = plan_df[(plan_df[c_cat].isin(sel_cat)) & (plan_df['term_year'].isin(sel_term))].drop(columns=['term_year'])
-            
-            edited_df = st.data_editor(
-                filtered_df, 
-                num_rows="dynamic", 
-                use_container_width=True, 
-                hide_index=True,
-                column_config={"plan_id": None}
-            )
-            if st.button(t['btn_save_edit'], type="primary"):
-                save_edited_plan(selected_profile, filtered_df, edited_df, st.session_state.lang)
-                show_success_popup(t['succ_edit'], st.session_state.lang)
-        else:
-            st.info(t['no_course_data'])
-
-    # ----- TAB 3: สรุป + กรอง (แก้บั๊ก Key ซ้ำแล้ว) -----
-    with tab3:
-        st.subheader(t['sum_header'])
-        plan_df = get_student_plan(selected_profile, st.session_state.lang)
-        
-        if not plan_df.empty:
-            c_credits_col = t_cols['credits']
-            c_status_col = t_cols['status']
-            c_day_col = t_cols['day_of_week']
-            c_term_col = t_cols['term']
-            c_year_col = t_cols['academic_year']
-            c_cat_col = t_cols['category']
-
-            total_credits = plan_df[c_credits_col].sum()
-            passed_credits = plan_df[plan_df[c_status_col].isin(['เรียนแล้ว', 'Passed'])][c_credits_col].sum()
-            target_credits = int(profile_data.get('target_credits', 135))
-            
-            progress_ratio = min(passed_credits / target_credits, 1.0) if target_credits > 0 else 0.0
-            st.progress(progress_ratio, text=t['progress_text'].format(passed_credits, target_credits, int(progress_ratio*100)))
-            
-            col1, col2 = st.columns(2)
-            col1.metric(t['total_c'], f"{total_credits}")
-            col2.metric(t['pass_c'], f"{passed_credits}")
-            
-            st.divider()
-            
-            st.markdown(f"### 📋 สรุปรายวิชาทั้งหมด (กรองได้)")
-            f_cat3, f_stat3 = st.columns(2)
-            with f_cat3: sum_cat = st.multiselect(t['filter_cat'], plan_df[c_cat_col].unique(), default=plan_df[c_cat_col].unique(), key="tab3_cat")
-            with f_stat3: sum_stat = st.multiselect(t['c_status'], plan_df[c_status_col].unique(), default=plan_df[c_status_col].unique(), key="tab3_stat")
-            
-            display_summary = plan_df[(plan_df[c_cat_col].isin(sum_cat)) & (plan_df[c_status_col].isin(sum_stat))]
-            st.dataframe(display_summary.drop(columns=['plan_id']), use_container_width=True, hide_index=True)
-
-            st.divider()
-            
-            st.markdown(f"### {t['filter_term']}")
-            schedule_df = plan_df[(plan_df[c_day_col] != "-") & (plan_df[c_day_col].notna())].copy()
-            if not schedule_df.empty:
-                term_opts = (schedule_df[c_term_col] + "/" + schedule_df[c_year_col]).unique()
-                selected_term = st.selectbox("", term_opts, label_visibility="collapsed", key="tab3_term_select")
-                term_filter, year_filter = selected_term.split("/")
-                
-                display_df = schedule_df[(schedule_df[c_term_col] == term_filter) & (schedule_df[c_year_col] == year_filter)]
-                
-                day_order = {"จันทร์": 1, "อังคาร": 2, "พุธ": 3, "พฤหัสบดี": 4, "ศุกร์": 5, "เสาร์": 6, "อาทิตย์": 7,
-                             "Monday": 1, "Tuesday": 2, "Wednesday": 3, "Thursday": 4, "Friday": 5, "Saturday": 6, "Sunday": 7}
-                display_df['temp_order'] = display_df[c_day_col].map(day_order)
-                
-                cols_to_drop = ['plan_id', 'temp_order', t_cols['category'], t_cols['status'], t_cols['grade'], c_term_col, c_year_col, c_credits_col]
-                display_df = display_df.sort_values(by=['temp_order', t_cols['start_time']]).drop(columns=cols_to_drop)
-                
-                st.dataframe(display_df, use_container_width=True, hide_index=True)
+# ------------------------------------------------------------------ tab: AI import
+with tab_ai:
+    key, source = gemini_key()
+    st.markdown(L("อัปโหลด **PDF เล่มหลักสูตร** (ไฟล์ที่มีหลายสาขาก็ได้) แล้วบอกคณะกับสาขา AI จะอ่านแล้วดึงรายวิชาของสาขานั้น "
+                  "พร้อมหน่วยกิต หมวด และเทอมที่แนะนำให้เรียน",
+                  "Upload the **curriculum PDF** (a file with many majors is fine) and say which faculty and major. "
+                  "AI reads it and pulls that major's courses with credits, group and the recommended term."))
+    with st.container(border=True):
+        pdf = st.file_uploader(L("1 · PDF หลักสูตร", "1 · Curriculum PDF"), type=["pdf"], key="ai_pdf")
+        c1, c2 = st.columns(2)
+        fac = c1.text_input(L("2 · คณะ", "2 · Faculty"), prof.get("faculty") or "", key="ai_fac")
+        major = c2.text_input(L("3 · สาขาวิชา", "3 · Major"), prof.get("major") or "", key="ai_major")
+        with st.expander("🔑 AI key" + (" ✓" if source != "none" else "")):
+            if source == "app":
+                st.caption(L("ใช้ Gemini key ของแอปอยู่ ถ้าโควตาเต็มใส่ key ของตัวเองด้านล่างได้",
+                             "Using the app's Gemini key. Paste your own below if the quota runs out."))
             else:
-                st.caption(t['no_sched_data'])
+                st.caption(L("ขอ key ฟรีได้ที่ aistudio.google.com/apikey", "Get a free key at aistudio.google.com/apikey"))
+            st.text_input(L("Gemini API key ของคุณ (ไม่บังคับ)", "Your Gemini API key (optional)"), type="password",
+                          key="own_key", help=L("เก็บไว้แค่ในแท็บนี้ ไม่ได้บันทึกลงไฟล์", "Kept in this tab only, never saved"))
+        go = st.button(L("🤖 ให้ AI ดึงรายวิชา", "🤖 Pull the courses"), type="primary", width="stretch",
+                       disabled=pdf is None or not major.strip() or source == "none")
+        if source == "none":
+            st.warning(L("ต้องมี Gemini API key ก่อน (เปิด 🔑 AI key ด้านบน)", "A Gemini API key is needed (open 🔑 AI key above)."))
+
+    if go:
+        with st.status(L("AI กำลังอ่าน PDF… (ประมาณ 30–60 วินาที)", "AI is reading the PDF… (about 30–60 s)")) as s:
+            try:
+                st.session_state["ai_result"] = extract_courses(pdf.getvalue(), fac, major, key, st.session_state.lang)
+                s.update(label=L("อ่านเสร็จแล้ว", "Done"), state="complete")
+            except ImportError_ as err:
+                st.session_state.pop("ai_result", None)
+                s.update(label=str(err), state="error")
+
+    res = st.session_state.get("ai_result")
+    if res:
+        if not res.get("found") or not res["courses"]:
+            st.error(L("ไม่พบสาขานี้ใน PDF ลองพิมพ์ชื่อสาขาให้ตรงกับในเล่ม",
+                       "This major was not found in the PDF. Try the name exactly as printed."))
         else:
-            st.info(t['no_data'])
-else:
-    st.title(t['welcome_main'])
-    st.info(t['welcome_sub'])
+            have = set(df["course_code"].str.replace(" ", "").str.upper())
+            total = sum(c["credits"] for c in res["courses"])
+            need = res.get("total_credits") or 0
+            st.success(L(f"**{res['program']}** · พบ {len(res['courses'])} วิชา"
+                         + (f" · ต้องเรียนให้ครบ {need} หน่วยกิต" if need else ""),
+                         f"**{res['program']}** · {len(res['courses'])} courses found"
+                         + (f" · {need} credits to graduate" if need else ""))
+                       + L(f" (รวมวิชาเลือกทุกตัว {total} นก. เลือกเฉพาะที่จะเรียนได้)",
+                           f" (all electives listed, {total} cr in total; untick what you won't take)"))
+            if res.get("note"):
+                st.caption("ℹ️ " + res["note"])
+            pick = pd.DataFrame(res["courses"])
+            pick.insert(0, "add", ~pick["code"].isin(have))
+            pick["academic_year"] = pick["year"].map(lambda y: str(entry_year + y - 1) if y else "")
+            pick = st.data_editor(
+                pick, hide_index=True, width="stretch", height=420, key="ai_pick", disabled=["code", "prerequisite"],
+                column_order=["add", "code", "name", "credits", "category", "year", "academic_year", "term",
+                              "prerequisite"],
+                column_config={
+                    "add": st.column_config.CheckboxColumn(L("เพิ่ม", "Add"), width="small"),
+                    "code": L("รหัส", "Code"),
+                    "name": st.column_config.TextColumn(L("ชื่อวิชา", "Course"), width="large"),
+                    "credits": st.column_config.NumberColumn(L("นก.", "Cr"), width="small"),
+                    "category": L("หมวด", "Group"),
+                    "year": st.column_config.NumberColumn(L("ปีที่", "Yr"), width="small",
+                                                          help=L("ปีตามแผนการศึกษาในเล่ม (0 = ไม่อยู่ในแผน)",
+                                                                 "Year in the recommended plan (0 = not in it)")),
+                    "academic_year": L("ปีการศึกษา", "Academic year"),
+                    "term": st.column_config.SelectboxColumn(L("เทอม", "Term"), options=db.TERMS + [""], width="small"),
+                    "prerequisite": L("วิชาที่ต้องผ่านก่อน", "Prerequisite"),
+                })
+            chosen = pick[pick["add"]]
+            st.caption(L(f"วิชาที่มีในแผนแล้วจะไม่ได้ติ๊กไว้ · เลือกไว้ {len(chosen)} วิชา",
+                         f"Courses already in your plan are unticked · {len(chosen)} selected"))
+            c1, c2 = st.columns([3, 2], vertical_alignment="center")
+            set_target = c2.checkbox(L(f"ตั้งหน่วยกิตที่ต้องเรียนเป็น {need}", f"Set credits to graduate to {need}"),
+                                     value=bool(need), disabled=not need)
+            if c1.button(L(f"➕ เพิ่ม {len(chosen)} วิชาลงแผน", f"➕ Add {len(chosen)} courses to the plan"),
+                         type="primary", disabled=chosen.empty, width="stretch"):
+                db.add_courses(student, [{"course_code": r.code, "course_name": r.name, "credits": int(r.credits),
+                                          "category": r.category, "academic_year": r.academic_year, "term": r.term,
+                                          "status": "planned", "grade": ""} for r in chosen.itertuples()])
+                if set_target and need:
+                    db.update_profile(student, target_credits=int(need))
+                st.session_state.pop("ai_result", None)
+                st.toast(L(f"เพิ่ม {len(chosen)} วิชาแล้ว", f"Added {len(chosen)} courses"), icon="🎉")
+                st.rerun()
+            st.caption(L("⚠️ AI อาจอ่านผิดได้ ตรวจกับเล่มหลักสูตรก่อนลงทะเบียน",
+                         "⚠️ AI can misread. Check against the curriculum before you register."))
+
+# ------------------------------------------------------------------ tab: timetable
+with tab_time:
+    terms = df[(df["academic_year"] != "") & df["status"].isin(["studying", "planned"])]
+    options = sorted({f"{r.academic_year}/{r.term}" for r in terms.itertuples()})
+    if not options:
+        st.info(L("ยังไม่มีวิชาที่กำลังเรียนหรือวางแผนไว้", "No studying or planned courses yet."))
+    else:
+        cur = df[df["status"] == "studying"]
+        default = f"{cur.iloc[0]['academic_year']}/{cur.iloc[0]['term']}" if not cur.empty else options[0]
+        default = default if default in options else options[0]
+
+        def term_name(o):
+            y, t = o.split("/")
+            return f"{TERM_LABEL[st.session_state.lang].get(t, t)}/{y}"
+
+        chosen_term = st.segmented_control(L("เทอม", "Term"), options, default=default, key="tt_term",
+                                           format_func=term_name) or default
+        y, t = chosen_term.split("/")
+        rows = df[(df["academic_year"] == y) & (df["term"] == t)].to_dict("records")
+        left, right = st.columns([1, 2.6])
+        with left, st.container(border=True):
+            st.markdown("**" + L("ใส่เวลาเรียน", "Set a class time") + "**")
+            course = st.selectbox(L("วิชา", "Course"), rows, format_func=lambda r: f"{r['course_code']} {r['course_name']}")
+            day = st.selectbox(L("วัน", "Day"), db.DAYS, format_func=day_label,
+                               index=db.DAYS.index(course["day_of_week"]) if course and course["day_of_week"] in db.DAYS else 0)
+            a, b = st.columns(2)
+            t0 = a.time_input(L("เริ่ม", "Start"), time(9, 0), step=1800)
+            t1 = b.time_input(L("เลิก", "End"), time(12, 0), step=1800)
+            room = st.text_input(L("ห้อง (ถ้ามี)", "Room (optional)"), course["building"] if course else "")
+            if st.button(L("บันทึกเวลา", "Save time"), type="primary", width="stretch", disabled=course is None):
+                if t1 <= t0:
+                    st.error(L("เวลาเลิกต้องหลังเวลาเริ่ม", "End must be after start"))
+                else:
+                    db.set_time(course["plan_id"], day, t0.strftime("%H:%M"), t1.strftime("%H:%M"), room.strip())
+                    st.rerun()
+        with right:
+            clash = db.clashes([r for r in rows if r["day_of_week"]])
+            html = grid(rows, DAY_LABEL[st.session_state.lang], {x["plan_id"] for pair in clash for x in pair})
+            if html:
+                st.html(html)
+            else:
+                st.info(L("ยังไม่ได้ใส่เวลาเรียนของเทอมนี้ ใช้ฟอร์มด้านซ้าย",
+                          "No class times for this term yet. Use the form on the left."))
+            for a_, b_ in clash:
+                st.error(L("เวลาชน", "Time clash") + f": {a_['course_code']} ({a_['start_time']}–{a_['end_time']}) ↔ "
+                         f"{b_['course_code']} ({b_['start_time']}–{b_['end_time']}), {day_label(a_['day_of_week'])}",
+                         icon="⛔")
+            missing = [r["course_code"] for r in rows if not r["day_of_week"]]
+            cr = sum(r["credits"] for r in rows)
+            st.caption(L(f"รวม {cr} หน่วยกิต", f"{cr} credits")
+                       + (L(" · ยังไม่ได้ใส่เวลา: ", " · no time yet: ") + ", ".join(missing) if missing else ""))
+
+# ------------------------------------------------------------------ tab: add manually
+with tab_add:
+    with st.form("add_course", clear_on_submit=True):
+        c1, c2, c3 = st.columns([1, 2.4, 0.8])
+        code = c1.text_input(L("รหัสวิชา", "Course code"), placeholder="CS101")
+        name = c2.text_input(L("ชื่อวิชา", "Course name"))
+        credits = c3.number_input(L("หน่วยกิต", "Credits"), 0, 12, 3)
+        c1, c2, c3, c4, c5 = st.columns(5)
+        cat = c1.text_input(L("หมวด", "Group"), placeholder=L("เช่น วิชาเอก", "e.g. Major"))
+        year = c2.selectbox(L("ปีการศึกษา", "Academic year"), [str(v) for v in range(entry_year, entry_year + 6)])
+        term = c3.selectbox(L("เทอม", "Term"), db.TERMS, format_func=TERM_LABEL[st.session_state.lang].get)
+        status = c4.selectbox(L("สถานะ", "Status"), db.STATUSES, format_func=status_label, index=2)
+        grade = c5.selectbox(L("เกรด", "Grade"), db.GRADES)
+        if st.form_submit_button(L("➕ เพิ่มลงแผน", "➕ Add to plan"), type="primary"):
+            if not code.strip() or not name.strip():
+                st.error(L("ใส่รหัสและชื่อวิชาก่อน", "Enter a course code and name"))
+            else:
+                db.add_courses(student, [{"course_code": code.strip().upper(), "course_name": name.strip(),
+                                          "credits": int(credits), "category": cat.strip(), "academic_year": year,
+                                          "term": term, "status": status, "grade": "" if grade == "-" else grade}])
+                st.toast(L(f"เพิ่ม {code.strip().upper()} แล้ว", f"Added {code.strip().upper()}"), icon="✅")
+                st.rerun()
+    st.caption(L("ใส่วัน-เวลาเรียนได้ที่แท็บ 🗓️ ตารางเรียน", "Set class times in the 🗓️ Timetable tab."))
+
+st.caption(f"AI: Gemini ({DEFAULT_MODEL}) · " + L("ข้อมูลเก็บในเครื่องหรือแท็บของคุณ", "Data stays on your machine or tab"))
