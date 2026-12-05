@@ -4,7 +4,7 @@
 อัปโหลด PDF หลักสูตร → AI ดึงรายวิชาของสาขาให้ · นำเข้าเกรดจาก Student Checklist · ดู GPAX และตารางเรียนในที่เดียว</p>
 
 <p align="center">
-<a href="https://github.com/Sattawatyu/Universal-Study-Planner-for-University-in-thai-/actions"><img src="https://github.com/Sattawatyu/Universal-Study-Planner-for-University-in-thai-/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/Sattawatyu/Studypath-University-planner-for-TH-students/actions"><img src="https://github.com/Sattawatyu/Studypath-University-planner-for-TH-students/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python">
 <img src="https://img.shields.io/badge/Streamlit-1.50%2B-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit">
 <img src="https://img.shields.io/badge/AI-Gemini%20(key%20ของคุณเอง%20ฟรี)-4f46e5" alt="AI">
