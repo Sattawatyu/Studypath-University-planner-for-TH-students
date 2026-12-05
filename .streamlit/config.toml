@@ -10,7 +10,7 @@ toolbarMode = "viewer"
 gatherUsageStats = false
 
 [theme]
-font = "'IBM Plex Sans Thai':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap"
+font = "'IBM Plex Sans Thai Looped':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai+Looped:wght@400;500;600;700&display=swap"
 headingFontWeights = [650, 600, 600, 600, 500, 500]
 headingFontSizes = ["30px", "22px", "18px", "16px", "14px", "13px"]
 baseFontSize = 15

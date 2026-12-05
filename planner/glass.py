@@ -14,11 +14,13 @@ def css(dark: bool, hide_sidebar: bool = False) -> str:
         side = "rgba(16,19,28,.50)"
         pill = "rgba(255,255,255,.10)"
     else:
-        base = "#f5f6fb"
-        blobs = ("rgba(129,140,248,.62)", "rgba(244,114,182,.46)", "rgba(45,212,191,.42)", "rgba(251,191,36,.32)")
-        glass, edge, shine, shadow = "rgba(255,255,255,.44)", "rgba(255,255,255,.80)", "rgba(255,255,255,.90)", "rgba(30,41,90,.10)"
-        side = "rgba(255,255,255,.40)"
-        pill = "rgba(255,255,255,.92)"
+        # light: one cool hue family at low strength, so the backdrop reads as a soft tint, not colour patches
+        base = "#f4f6fb"
+        blobs = ("rgba(129,140,248,.30)", "rgba(167,139,250,.20)", "rgba(56,189,248,.18)", "rgba(244,114,182,.10)")
+        # cards: whiter than the backdrop, with a thin dark hairline so their edges show on white
+        glass, edge, shine, shadow = "rgba(255,255,255,.66)", "rgba(15,23,42,.07)", "rgba(255,255,255,.95)", "rgba(30,41,90,.07)"
+        side = "rgba(255,255,255,.58)"
+        pill = "#ffffff"
     card = f"""
         background: {glass};
         backdrop-filter: blur(22px) saturate(160%);
@@ -38,10 +40,11 @@ def css(dark: bool, hide_sidebar: bool = False) -> str:
             radial-gradient(34% 32% at 88% 12%, {blobs[1]}, transparent 70%),
             radial-gradient(42% 40% at 78% 88%, {blobs[2]}, transparent 70%),
             radial-gradient(30% 30% at 18% 86%, {blobs[3]}, transparent 70%);
-        filter: blur(60px);
+        filter: blur(70px);
     }}
     [data-testid="stHeader"] {{ background: transparent; }}
     [data-testid="stMain"], [data-testid="stSidebar"] {{ position: relative; z-index: 1; }}
+    [data-testid="stSidebar"] {{ background: transparent !important; }}
     [data-testid="stSidebar"] > div:first-child {{ background: {side}; backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px); }}
     [data-testid="stSidebar"] {{ border-right: 1px solid {edge}; }}
 

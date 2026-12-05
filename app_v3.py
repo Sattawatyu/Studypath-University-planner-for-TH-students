@@ -129,7 +129,7 @@ def open_file(key):
 if not student:
     st.html(glass.css(DARK, hide_sidebar=True))
     st.space("large")
-    _, mid, _ = st.columns([1, 1.25, 1])
+    _, mid, _ = st.columns([1, 1.45, 1])
     with mid, st.container(key="glass_hero"):
         top = st.container(horizontal=True, vertical_alignment="center")
         top.image("static/icon.png", width=52)
@@ -252,7 +252,10 @@ with st.container(horizontal=True):
               delta=L(f"{passed_cr / target:.0%} ของ {target}", f"{passed_cr / target:.0%} of {target}") if target else None,
               delta_color="off", delta_arrow="off")
     st.metric("GPAX", f"{gpax:.2f}" if gpax_cr else "–", border=True, height="stretch",
-              delta=(f"{trend[-1] - trend[-2]:+.2f} " + L("จากเทอมก่อน", "vs last term")) if len(trend) > 1 else None,
+              # always a badge, so all four cards keep the same height
+              delta=(f"{trend[-1] - trend[-2]:+.2f} " + L("จากเทอมก่อน", "vs last term")) if len(trend) > 1 else
+                    L(f"คิดจาก {gpax_cr} นก.", f"from {gpax_cr} cr") if gpax_cr else L("ยังไม่มีเกรด", "no grades yet"),
+              delta_color="normal" if len(trend) > 1 else "off", delta_arrow="auto" if len(trend) > 1 else "off",
               help=L(f"คิดจาก {gpax_cr} หน่วยกิตที่มีเกรด A–F", f"From {gpax_cr} credits graded A–F"))
     n_studying = int((df["status"] == "studying").sum())
     st.metric(L("กำลังเรียน", "Studying now"), f"{studying_cr} " + L("นก.", "cr"), border=True, height="stretch",
